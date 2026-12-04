@@ -1334,9 +1334,11 @@ function buildClinicalReport(result, payload){
     generated:     tt('common.report.generated'),
     meds_reviewed: tt('common.report.medsReviewed'),
     risk_score:    tt('clinical.report.cprsScore'),
+    crit_risk:     tt('common.riskBand.critical'),
     high_risk:     tt('common.riskBand.high'),
     mod_risk:      tt('common.riskBand.moderate'),
     low_risk:      tt('common.riskBand.low'),
+    min_risk:      tt('common.riskBand.minimal'),
     ddi_sec:       tt('clinical.report.ddiSec'),
     supp_sec:      tt('clinical.report.suppSec'),
     factors_sec:   tt('clinical.report.factorsSec'),
@@ -1374,8 +1376,34 @@ function buildClinicalReport(result, payload){
   const sevColor = {Critical:'#A32D2D',High:'#C05020',Moderate:'#D97706',Low:'#2E7D4F'};
   const sevBg = {Critical:'#FCEBEB',High:'#fdeee8',Moderate:'#FDF3E3',Low:'#E8F5ED'};
   const tierColors = {CONFIRMED:'#1A7A4A',COMPUTED:'#1B6EC2',PREDICTIVE:'#7C3AED'};
-  const scoreColor = cprs >= 70 ? '#A32D2D' : cprs >= 40 ? '#D97706' : '#2E7D4F';
-  const scoreLabel = cprs >= 70 ? LC.high_risk : cprs >= 40 ? LC.mod_risk : LC.low_risk;
+  // The band is the server's risk_tier, rendered as-is. This report is a
+  // rendering of the on-screen analysis, so it must not disagree with the
+  // screen, and the tier is decided once — on the server — rather than
+  // re-derived here.
+  //
+  // It used to apply its own cut-offs to the number: `cprs >= 70` for high and
+  // `cprs >= 40` for moderate. Those are not the server's cut-offs, so a
+  // regimen the screen called High Risk at 55 printed as Moderate Risk, and a
+  // Minimal tier had no label here at all and printed as Lower Risk. If the
+  // cut-offs should change, they change on the server and both agree.
+  //
+  // The unknown case is formatted the way the badge formats it
+  // (renderDDIResult, line 1081), so the two still read alike when a response
+  // carries no risk_tier.
+  // Named bandLabel/bandColor, not tierLabel/tierColor: `tierColors` twenty
+  // lines above is the CONFIRMED/COMPUTED/PREDICTIVE palette and means
+  // something else entirely.
+  const scoreTier = ddi.risk_tier || 'Unknown';
+  const bandLabel = {
+    Critical: LC.crit_risk, High: LC.high_risk, Moderate: LC.mod_risk,
+    Low: LC.low_risk, Minimal: LC.min_risk,
+  };
+  const bandColor = {
+    Critical: '#A32D2D', High: '#C05020', Moderate: '#D97706',
+    Low: '#2E7D4F', Minimal: '#2E7D4F',
+  };
+  const scoreColor = bandColor[scoreTier] || '#555';
+  const scoreLabel = bandLabel[scoreTier] || (scoreTier + ' Risk');
   const tierUsed = result.confidence_summary&&result.confidence_summary.highest_tier_used||'PREDICTIVE';
 
   let html = '';
