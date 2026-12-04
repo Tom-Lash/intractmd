@@ -1361,7 +1361,16 @@ function buildClinicalReport(result, payload){
   const ctx = payload.patientContext || {};
   const interactions = (ddi.drug_interactions||[]).filter(function(i){ return i.severity==='Critical'||i.severity==='High'||i.severity==='Moderate'; });
   const warnings = (ddi.warnings||[]).slice(0,6);
-  const cprs = ddi.risk_score || 0;
+  // Reads `pcprs`, the field /api/proactive-analyze actually sends, and the
+  // same field the Step 3 badge reads at line 1080. This used to read
+  // `risk_score`, which that endpoint never emits on any of its paths, so the
+  // printed report showed 0 for every regimen no matter what the engine said.
+  //
+  // `risk_score` is NOT the field to add here. It already means something
+  // different on the patient path — an AI-produced 0-100 from /api/analyze
+  // (server.js:2776) — and carrying one name for two meanings is what created
+  // this defect.
+  const cprs = ddi.pcprs || 0;
   const sevColor = {Critical:'#A32D2D',High:'#C05020',Moderate:'#D97706',Low:'#2E7D4F'};
   const sevBg = {Critical:'#FCEBEB',High:'#fdeee8',Moderate:'#FDF3E3',Low:'#E8F5ED'};
   const tierColors = {CONFIRMED:'#1A7A4A',COMPUTED:'#1B6EC2',PREDICTIVE:'#7C3AED'};
