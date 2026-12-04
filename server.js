@@ -4542,11 +4542,39 @@ app.get('/clinical', (req, res) => {
 
 // ── STEP 6: OUTREACH MESSAGE GENERATOR ──────────────────────────────────────
 
+// Copy supplied by the reviewing pharmacist on 30 November 2026; the format of
+// the count line was settled on 1 December. Reproduced verbatim wherever it
+// appears — as a literal in the non-AI fallback below, and as a verbatim
+// requirement in the AI prompt. Do not reword it here; it is reviewed copy.
+//
+// It replaces "no urgent concerns were identified at this time", which was an
+// affirmative safety claim the system is not entitled to make. This says what
+// was looked for and what was found, and asserts the absence of nothing.
+const NO_URGENT_FINDINGS_PARAGRAPH =
+  'We didn\'t find an immediate emergency interaction on this list, but "no urgent flags" does not mean ' +
+  '"risk-free." As bodies age, kidneys and livers clear medications more slowly, and moderate-risk pills ' +
+  'can quietly stack up to cause brain fog, dizziness, or falls. The American Geriatrics Society recommends ' +
+  'a comprehensive medication review at least annually to assess for possibly harmful medications.';
+
+// Every path that gives advice ends with this, the empty state included.
+// CLAUDE.md treats it as a floor, not as a substitute for non-directive
+// wording: nothing here tells a patient to change a medicine themselves.
+const PRESCRIBER_DIRECTION =
+  'Please consult your prescriber before making any change to your regimen.';
+
+// Renders "0 Critical | 0 High | 3 Moderate | 1 Low Findings." — the counts are
+// read rather than hardcoded, so the line stays true if the condition that
+// gates it ever changes.
+function severityCountLine(counts) {
+  return counts.Critical + ' Critical | ' + counts.High + ' High | ' +
+    counts.Moderate + ' Moderate | ' + counts.Low + ' Low Findings.';
+}
+
 // Deterministic, non-AI outreach message built from the already-computed
 // findings — used when the AI call fails or returns malformed JSON, so a
 // rare generation hiccup never surfaces as a hard failure to the user.
 // Mirrors buildProactiveFallback's role for /api/proactive-analyze.
-function buildOutreachFallback(drugs, confirmedFindings, computedFindings, predictiveFindings, patientName, caseManagerName, planName, language) {
+function buildOutreachFallback(drugs, confirmedFindings, computedFindings, predictiveFindings, patientName, caseManagerName, planName, language, severityCounts, noUrgentFindings) {
   const isEs = language === 'es';
   const bullets = [];
 
@@ -4577,15 +4605,24 @@ function buildOutreachFallback(drugs, confirmedFindings, computedFindings, predi
       : `Based on your medications, you may want to avoid ${name}. ${f.action}`);
   });
 
-  if (bullets.length === 0) {
-    bullets.push(isEs
-      ? 'Hemos revisado sus medicamentos actuales; no se identificaron problemas urgentes en este momento.'
-      : 'We reviewed your current medications; no urgent concerns were identified at this time.');
+  // No Critical or High finding — which is the case the old copy got wrong.
+  // It fired only when every layer was empty, and then claimed no concerns had
+  // been identified. This fires whenever nothing urgent was found, so it also
+  // covers a regimen carrying Moderate findings, and it appears alongside those
+  // findings rather than instead of them.
+  //
+  // The paragraph is reviewed English copy and has no Spanish yet, so a Spanish
+  // message falls back to English here, deliberately and per the policy at the
+  // top of public/i18n.js. It is logged in review-worklist.md: no Spanish
+  // outreach should be issued until it has been translated and reviewed.
+  if (noUrgentFindings) {
+    bullets.push(severityCountLine(severityCounts));
+    bullets.push(NO_URGENT_FINDINGS_PARAGRAPH);
   }
 
   const closingLine = isEs
-    ? `Por favor comuníquese con nosotros si tiene alguna pregunta. Atentamente, ${caseManagerName}`
-    : `Please reach out to us with any questions. Warm regards, ${caseManagerName}`;
+    ? `Por favor comuníquese con nosotros si tiene alguna pregunta. ${PRESCRIBER_DIRECTION} Atentamente, ${caseManagerName}`
+    : `Please reach out to us with any questions. ${PRESCRIBER_DIRECTION} Warm regards, ${caseManagerName}`;
 
   const emailBody = [
     isEs ? `Estimado/a ${patientName},` : `Dear ${patientName},`,
@@ -4650,12 +4687,36 @@ app.post('/api/generate-outreach', async (req, res) => {
     const computedFindings = [];
     const predictiveFindings = [];
 
+    // Severities that reach the outreach output.
+    //
+    // Both gates below used to admit Critical and High only. A regimen whose
+    // findings were all Moderate therefore emptied every layer, and the
+    // message was then built from nothing — which is how outreach came to
+    // assert that no concerns had been identified for a regimen the engine had
+    // in fact flagged. Moderate and Low now reach the output.
+    //
+    // Minimal stays out: a Minimal row is how the pair cache records "no
+    // clinically meaningful interaction", so admitting it would manufacture
+    // findings rather than stop suppressing them.
+    const OUTREACH_SEVERITIES = ['Critical', 'High', 'Moderate', 'Low'];
+    const SEVERITY_ORDER = { Critical: 0, High: 1, Moderate: 2, Low: 3 };
+    const inScope = s => OUTREACH_SEVERITIES.indexOf(s) !== -1;
+
+    // Counts across everything the analysis found, for the summary line. Rows
+    // the gates exclude are still counted here: the line reports what was
+    // checked, not what made it into the copy.
+    const severityCounts = { Critical: 0, High: 0, Moderate: 0, Low: 0 };
+    [...(ddiResults.drug_interactions || []), ...(ddiResults.warnings || [])]
+      .forEach(x => { if (inScope(x.severity)) severityCounts[x.severity]++; });
+    const noUrgentFindings = severityCounts.Critical === 0 && severityCounts.High === 0;
+
     // Layer 1: DDI results — CONFIRMED
     if (ddiResults.drug_interactions && ddiResults.drug_interactions.length) {
       ddiResults.drug_interactions.forEach(i => {
-        if (i.severity === 'Critical' || i.severity === 'High') {
+        if (inScope(i.severity)) {
           confirmedFindings.push({
             type: 'drug_drug',
+            severity: i.severity,
             finding: i.drug_a + ' and ' + i.drug_b + ' have a ' + (i.severity||'').toLowerCase() + ' drug interaction',
             action: i.action || 'Discuss with your pharmacist or physician.'
           });
@@ -4664,25 +4725,48 @@ app.post('/api/generate-outreach', async (req, res) => {
     }
 
     // Layer 2-3: Selected risk factors — MANUALLY_CONFIRMED
+    //
+    // The predicate is the presence of something to say, not `f.value`.
+    // Everything in riskFactors is already a factor the case manager selected
+    // or the system computed — selection is what putting it in the list means.
+    // `value` is optional detail: a card with a select or a text input is
+    // created with `value: null` (clinical/index.html:852-874), and the first
+    // thing typed or picked is discarded by an ordering bug in the same file,
+    // so `if (f.value)` silently dropped eight of the ten cards, Renal
+    // Impairment and Age 65+ among them, on a normal single interaction.
+    //
+    // `value` is deliberately not rendered into the message: it holds raw
+    // clinical detail such as "Moderate (CrCl 15-30)", and the copy rules
+    // below forbid raw lab values in patient-facing text.
     riskFactors.forEach(f => {
-      if (f.value) {
-        computedFindings.push({
-          type: 'risk_factor',
-          factorId: f.factorId,
-          finding: f.plainLanguage || f.label,
-          action: f.action || ''
-        });
-      }
+      if (!f) return;
+      const finding = f.plainLanguage || f.label;
+      if (!finding) return;
+      computedFindings.push({
+        type: 'risk_factor',
+        factorId: f.factorId,
+        finding: finding,
+        action: f.action || '',
+        value: f.value === undefined ? null : f.value
+      });
     });
 
     // Layer 5: Supplement/food warnings — PREDICTIVE
+    //
+    // Sorted by severity before the cap, so that widening the gate cannot let
+    // Low rows crowd a Moderate one out of the five.
+    let predictiveDropped = 0;
     if (ddiResults.warnings && ddiResults.warnings.length) {
-      ddiResults.warnings
-        .filter(w => w.severity === 'Critical' || w.severity === 'High')
+      const eligible = ddiResults.warnings
+        .filter(w => inScope(w.severity))
+        .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+      predictiveDropped = Math.max(0, eligible.length - 5);
+      eligible
         .slice(0, 5)
         .forEach(w => {
           predictiveFindings.push({
             type: 'supplement_food',
+            severity: w.severity,
             finding: w.interacts_with + ' (' + w.category + ') interacts with ' + w.drug,
             mechanism: w.mechanism || '',
             action: w.action || ''
@@ -4718,14 +4802,24 @@ ${predictiveFindings.length ? predictiveFindings.map(f => '- ' + f.finding + ': 
 
 COPY RULES — follow exactly:
 - CONFIRMED (drug interactions): Strong declarative. "We see that you are taking [Drug A] and [Drug B] together — this combination requires careful monitoring because..."
-- CONFIRMED (patient-reported foods/supplements): Strong, urgent, and specific. "Because you regularly consume/use [food/supplement], this is important: [specific risk]. You should [strong action — use words like stop, avoid, discontinue, or discuss stopping immediately with your doctor]." Always recommend stopping or discussing with doctor for High/Critical risk items. Name the specific drug it interacts with.
+- CONFIRMED (patient-reported foods/supplements): Specific and direct about the risk, never directive about the medicine. "Because you regularly consume/use [food/supplement], this is important: [specific risk]. Please raise this with your prescriber or pharmacist before changing anything." Name the specific drug it interacts with. For High and Critical items say plainly that it needs to be discussed before the next dose.
+- NEVER instruct the patient to act on a medicine themselves. Do not use the words "stop", "withdraw" or "cease", and do not use "taper" without naming the prescriber who would direct it. Describe the finding and route the decision to the prescriber. This applies to supplements and foods as well as prescriptions.
+- Match the strength of the language to the stated severity of the finding. A Moderate or Low interaction is reported as something to review, not as something alarming.
 - COMPUTED: Pattern framing. "Our medication review identified..." or "Based on your current regimen..."
 - PREDICTIVE: Name each supplement/food SPECIFICALLY by name. Use: "Based on your medications, you may want to avoid [SPECIFIC NAME] because..." NEVER imply the patient IS currently taking a predictive item.
 - CRITICAL: Supplements and foods are things like Fish Oil, Vitamin E, Ginkgo Biloba, St. John's Wort, grapefruit juice, alcohol, leafy greens. NEVER list prescription drugs (like Morphine, Oxycodone, Warfarin, etc.) as supplements or foods to avoid — those are medications, not supplements.
 - Confirmed foods/supplements must appear PROMINENTLY early in the letter, not buried.
 - No raw lab values, no risk score numbers, no terms like eGFR, LFT, PCPRS, polypharmacy, frail, non-adherent
-- End the email with ONLY this closing — no modifications, no additions, no placeholders: "Please reach out to us with any questions. Warm regards, ${caseManagerName}". Do NOT add phone numbers, portal links, brackets, or any other tokens after this closing.
-- Keep the message hopeful and action-oriented, not alarming
+- End the email with ONLY this closing — no modifications, no additions, no placeholders: "Please reach out to us with any questions. ${PRESCRIBER_DIRECTION} Warm regards, ${caseManagerName}". Do NOT add phone numbers, portal links, brackets, or any other tokens after this closing.
+- The case manager script's closing must also end with: "${PRESCRIBER_DIRECTION}"
+- SMS: no medication advice at all. Say that a review was completed and invite the patient to get in touch.
+- Never state or imply that the regimen is safe, that there is no risk, or that nothing was found. Say what was checked and what was found.
+- Keep the message hopeful and action-oriented, not alarming${noUrgentFindings ? `
+- This regimen has no Critical and no High finding. The email body and the case manager script must BOTH open with this line, exactly as written:
+"${severityCountLine(severityCounts)}"
+  followed immediately by this paragraph, reproduced word for word with no edits, no summarising and no re-ordering:
+"${NO_URGENT_FINDINGS_PARAGRAPH}"
+  Any Moderate or Low findings listed above are still reported after it. Do not replace them with it, and do not use it as a reason to omit them.` : ''}
 
 Generate THREE versions:
 1. EMAIL — 150-200 words, subject line included, warm and professional
@@ -4768,7 +4862,7 @@ Return ONLY valid JSON (no markdown):
       result = JSON.parse(m[0]);
     } catch (genErr) {
       console.error('[OUTREACH] AI generation failed, using fallback:', genErr.message);
-      result = buildOutreachFallback(drugs, confirmedFindings, computedFindings, predictiveFindings, patientName, caseManagerName, planName, language);
+      result = buildOutreachFallback(drugs, confirmedFindings, computedFindings, predictiveFindings, patientName, caseManagerName, planName, language, severityCounts, noUrgentFindings);
     }
 
     // Step 2: Translate to Spanish if requested (English-first for clinical accuracy)
