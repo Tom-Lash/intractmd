@@ -3364,17 +3364,24 @@ IntractMD is made by Resolve Medical LLC, Cleveland OH. Contact: info@resolve.me
 // Computes PCPRS/risk_tier/dimensions from cached DD pairs — shared by the
 // ultra-fast cache path and the slow-path timeout fallback below.
 function calcPcprsFromDD(cachedDDInteractions) {
-  const dims = {
-    'Bleeding Risk':  Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.['Bleeding Risk'] || 0)),
-    'Cardiac Risk':   Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.['Cardiac Risk'] || 0)),
-    'Serotonin Risk': Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.['Serotonin Risk'] || 0)),
-    'CNS Risk':       Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.['CNS Risk'] || 0)),
-    'CYP450 Risk':    Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.['CYP450 Risk'] || 0)),
-    'Pharmacodynamic':Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.['Pharmacodynamic'] || 0)),
-  };
+  // Scores all eight CPRS dimensions on the canonical weight set in
+  // CPRS_WEIGHTS, read here as a reference and not modified.
+  //
+  // This function used to carry its own six-dimension weight set — Bleeding
+  // 0.30, Cardiac 0.20, Serotonin 0.20, CNS 0.15, CYP450 0.10,
+  // Pharmacodynamic 0.05 — which omitted NTI Conflict and Renal/Hepatic
+  // altogether. Those six weights summed to 1.00 on their own, so this is a
+  // replacement of the weight set rather than two terms added to it, and
+  // every dimension's contribution changes.
+  //
+  // Taking the dimension names from CPRS_WEIGHTS keeps the two in step: a
+  // dimension added there is scored here without a second edit.
+  const dims = {};
+  for (const dim of Object.keys(CPRS_WEIGHTS)) {
+    dims[dim] = Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.[dim] || 0));
+  }
   const weightedPcprs = Math.round(
-    dims['Bleeding Risk']*0.30 + dims['Cardiac Risk']*0.20 + dims['Serotonin Risk']*0.20 +
-    dims['CNS Risk']*0.15 + dims['CYP450 Risk']*0.10 + dims['Pharmacodynamic']*0.05
+    Object.entries(CPRS_WEIGHTS).reduce((sum, [dim, weight]) => sum + dims[dim] * weight, 0)
   );
 
   // Same floor as calcPcprsFromDD's analyze-endpoint counterpart: a regimen's
