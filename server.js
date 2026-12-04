@@ -4478,7 +4478,12 @@ app.post('/api/deprescribing-analyze', async (req, res) => {
         // The earlier spellings never matched, so both dimensions read as zero.
         dims.pharmacokinetic = d['CYP450 Risk'] || d['Pharmacokinetic Risk'] || d['pharmacokinetic'] || 0;
         dims.renal_hepatic   = d['Renal/Hepatic'] || d['Renal/Hepatic Risk'] || d['renal_hepatic'] || 0;
-        dims.pharmacodynamic = d['Pharmacodynamic Risk'] || d['pharmacodynamic'] || 0;
+        // 'Pharmacodynamic' is the key /api/analyze actually sends
+        // (server.js:2792). Neither of the other two spellings has ever
+        // matched it, so this dimension read 0 on every regimen — against real
+        // maxima up to 90. Same defect as the two above it, missed when those
+        // were fixed.
+        dims.pharmacodynamic = d['Pharmacodynamic'] || d['Pharmacodynamic Risk'] || d['pharmacodynamic'] || 0;
       }
       return { cprs, dimensions: dims };
     }
