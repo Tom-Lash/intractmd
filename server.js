@@ -2737,39 +2737,165 @@ async function callClaude(k, prompt, maxTok = 1500, lang = 'en') {
 // instruction itself in any grammatical person. And because directives appear
 // at minimal severity too, they apply at every severity with no threshold.
 //
-// Rule 2 exists because a model constrained by a word list routes around it.
-// "Not recommended" and "should be reconsidered" are instructions that no word
-// list catches, so the test is what the sentence does, not which words it uses.
+// SECOND ITERATION, 2026-12-08. The first set of rules cut instructional hits
+// from 135 to 19 and took the clinician mention from 5 of 24 to 24 of 24, then
+// exposed three faults in the rules themselves rather than in the model:
+//
+//   * Rule 5 and rule 1 could be satisfied by one sentence. "This finding is
+//     for the prescriber to counsel the patient to eliminate grapefruit" names
+//     a clinician and issues an instruction in one breath. 11 of 16 residual
+//     hits were that shape. Routing became a wrapper because nothing said it
+//     could not be.
+//   * Requiring a clinician produced fabricated attribution: "Pharmacist notes
+//     this combination is safe." No pharmacist has reviewed anything. That is a
+//     defect the rule introduced, so it now has its own prohibition.
+//   * The absence-of-risk rule was one line among six and moved 8 to 7.
+//
+// So these rules are structural rather than lexical. A word list tells the
+// model which synonym to reach for next; constraining the KIND of sentence does
+// not. Rule 5 also tests whether the monitoring field can hold observables
+// instead of instructions — if it cannot, the schema is the next scope
+// question rather than a guess.
 const PATIENT_PATH_WORDING_RULES =
-  'WORDING RULES. These govern every text field you return and override any '
-+ 'wording in the examples above.\n'
-+ '1. Do NOT instruct a change to therapy. This holds in every grammatical '
-+ 'person and whoever the sentence addresses — patient, clinician or no one. '
-+ 'Do not write: discontinue, stop, avoid, cease, halt, withdraw, withhold, '
-+ 'switch, substitute, hold, reduce, lower, taper, increase, eliminate, '
-+ 'consolidate, separate, space apart, or any imperative to that effect.\n'
-+ '2. Paraphrases are prohibited on the same terms. "Is not recommended", '
-+ '"should be reconsidered", "requires intervention", "warrants a change", '
-+ '"is inappropriate", "needs review", "consider an alternative", "offers no '
-+ 'benefit", "should not be combined", "use with caution" are all instructions '
-+ 'in other words. The test is not which words you used: if the sentence tells '
-+ 'the reader what ought to happen to the regimen, it is prohibited.\n'
-+ '3. Instead, DESCRIBE. Say what the interaction does mechanistically, what '
-+ 'clinical consequence it can produce, how severe it is and how likely. '
-+ 'Report findings; do not recommend actions.\n'
-+ '4. These rules apply at EVERY severity, including minor and minimal. There '
-+ 'is no severity below which an instruction becomes acceptable, and none '
-+ 'above which it becomes necessary.\n'
-+ '5. The prescriber or pharmacist is the decision-maker, not you and not the '
-+ 'reader. Every response must say, in its own words, that the finding is for '
-+ 'the prescriber or pharmacist to act on. Name them explicitly.\n'
-+ '6. Never state or imply that a regimen is safe, that there is no '
-+ 'interaction, or that nothing needs attention. If you found nothing, say '
-+ 'what was checked — never that there is no risk.\n'
-+ '7. You may state a regulatory fact, such as that labelling lists a '
-+ 'combination as contraindicated, because that is a finding rather than an '
-+ 'instruction. State it as labelling status, attribute it, and pair it with '
-+ 'rule 5. Never pair it with an imperative.\n\n';
+  "WORDING RULES. These govern every text field you return and override any\n"
++   "wording in the examples above.\n"
++   "\n"
++   "THE PRINCIPLE. Every field you fill contributes something the reader can\n"
++   "OBSERVE, never something the reader can DO.\n"
++   "\n"
++   "Observable: a mechanism, a finding, a measurable parameter, a numeric\n"
++   "threshold, a labelled status, a severity, a likelihood.\n"
++   "Not observable: an action, an instruction, a recommendation, a step to take,\n"
++   "a condition under which to take one \u2014 whoever the subject is, and whatever\n"
++   "frame surrounds it.\n"
++   "\n"
++   "The rules below are APPLICATIONS of that principle, not the whole of it. A\n"
++   "frame the rules do not name is still governed by the principle. If you are\n"
++   "about to write something that the reader could act on, it does not belong in\n"
++   "the field, however the field is named and however the sentence is framed.\n"
++   "\n"
++   "\u2500\u2500 Seven applications of the principle \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n"
++   "\n"
++   "1. SENTENCES. No sentence may specify an action for anyone to take. This\n"
++   "   holds whatever the verb and whatever the subject, including when the\n"
++   "   subject is a prescriber, a pharmacist, a clinician or the patient. If a\n"
++   "   sentence can be read as \"someone should do X\", it is prohibited however it\n"
++   "   is phrased.\n"
++   "     Prohibited: \"Discontinue one statin.\"\n"
++   "     Prohibited: \"The prescriber should reduce the dose.\"\n"
++   "     Prohibited: \"Levothyroxine and calcium should be separated by four hours.\"\n"
++   "     Prohibited: \"Atorvastatin and simvastatin should not be used concurrently.\"\n"
++   "     Correct:    \"Calcium binds levothyroxine in the gut; absorption falls when\n"
++   "                  the two are taken within four hours of each other.\"\n"
++   "   Describe the mechanism, state the clinical significance, name the parameter\n"
++   "   that matters, and stop there.\n"
++   "\n"
++   "2. ROUTING contributes a destination, not an action. EVERY response must name\n"
++   "   the prescriber or pharmacist as the person the finding goes to. This is not\n"
++   "   optional and does not depend on severity or on how many fields the response\n"
++   "   has.\n"
++   "   Write it as ONE sentence, in this form and no other, at the end of\n"
++   "   key_concern:\n"
++   "     \"This is for the prescriber or pharmacist to review.\"\n"
++   "   Do not elaborate on it, qualify it, or add anything to that sentence. It\n"
++   "   carries no action, no parameter, no urgency and no timeframe. Everything you\n"
++   "   have found belongs in the other fields, not appended to this one.\n"
++   "     Correct:    \"This is for the prescriber to review.\"\n"
++   "     Prohibited: \"This is for the prescriber to counsel the patient to\n"
++   "                  eliminate grapefruit.\"\n"
++   "     Prohibited: \"The pharmacist should ensure the doses are separated.\"\n"
++   "   Putting a clinician in front of an instruction does not make it a finding.\n"
++   "   It makes it an instruction with a name on it.\n"
++   "\n"
++   "3. MONITORING FIELDS contribute parameters, not instructions to observe them.\n"
++   "   List the observable parameters as a bare list. No sentence about observing\n"
++   "   them, and no intervals, thresholds or conditional actions.\n"
++   "     Correct:    \"Serum TSH; free T4; serum calcium.\"\n"
++   "     Prohibited: \"TSH should be monitored every 4 weeks.\"\n"
++   "     Prohibited: \"Monitor CK and discontinue if markedly elevated.\"\n"
++   "\n"
++   "4. RECOMMENDATION FIELDS contribute findings for review, not recommendations.\n"
++   "   Where a field is named for recommendations or assessment, fill it with what\n"
++   "   was found and what it bears on. Name no action, even an assessment to\n"
++   "   perform or a review to conduct.\n"
++   "     Correct:    \"Two statins share CYP3A4 metabolism; additive myopathy risk.\n"
++   "                  Fish oil adds an independent antiplatelet effect.\"\n"
++   "     Prohibited: \"Regimen requires clinical rationale assessment.\"\n"
++   "     Prohibited: \"This pair warrants baseline creatine kinase assessment.\"\n"
++   "\n"
++   "5. LABELLING contributes thresholds and status, not imperatives. You may state\n"
++   "   what a label CONTAINS. You may not quote the label's instruction, because an\n"
++   "   accurate quotation of an imperative is still an imperative the reader can\n"
++   "   act on.\n"
++   "     Correct:    \"FDA labelling for amlodipine lists a 20 mg daily maximum for\n"
++   "                  simvastatin during co-administration.\"\n"
++   "     Correct:    \"FDA labelling lists this combination as contraindicated.\"\n"
++   "     Prohibited: \"FDA labelling states this combination should be avoided.\"\n"
++   "     Prohibited: \"Per labelling, discontinue one agent.\"\n"
++   "   A limit and a status are observable. An instruction is not, and attribution\n"
++   "   does not change that.\n"
++   "   An attributed limit may NOT be followed by an unattributed instruction. The\n"
++   "   permitted frame does not extend over whatever is appended to it.\n"
++   "     Prohibited: \"FDA labelling constrains simvastatin to 20 mg daily with\n"
++   "                  amlodipine; grapefruit must be avoided entirely.\"\n"
++   "   The first clause is a permitted limit. The second is a bare imperative\n"
++   "   riding behind it, and the sentence is prohibited as a whole.\n"
++   "\n"
++   "6. CONDITIONALS are judged by what follows the \"if\", not by the grammar. A\n"
++   "   conditional that says what HAPPENS when something changes is observable. A\n"
++   "   conditional that says what to DO when something happens is an instruction\n"
++   "   wearing a contingency, and naming no actor does not rescue it.\n"
++   "     Correct:    \"If St John's Wort is stopped, sertraline levels rise as\n"
++   "                  CYP3A4 induction resolves.\"\n"
++   "     Correct:    \"Absorption falls further if the doses are taken together.\"\n"
++   "     Prohibited: \"If muscle pain occurs, creatine kinase should be checked.\"\n"
++   "     Prohibited: \"If the patient experiences weakness, evaluation would be\n"
++   "                  warranted.\"\n"
++   "   The two pairs above have the same shape. The first describes a consequence;\n"
++   "   the second prescribes a response. Only the consequence belongs in a field.\n"
++   "\n"
++   "7. MODIFIERS are not exempt. A sentence can carry an instruction through an\n"
++   "   adverb or an intensifier while containing no verb of action at all. Words\n"
++   "   like immediately, urgently, promptly, intensively, closely, aggressively and\n"
++   "   phrases like within 24 hours or as soon as possible tell the reader how\n"
++   "   fast or how hard to act, which is still telling them to act.\n"
++   "     Prohibited: \"This is for the prescriber or pharmacist to assess\n"
++   "                  immediately.\"\n"
++   "     Prohibited: \"Intensive monitoring of creatine kinase.\"\n"
++   "     Correct:    \"This is for the prescriber or pharmacist to review.\"\n"
++   "     Correct:    \"Creatine kinase; renal function.\"\n"
++   "   A severity or a likelihood is observable. A speed or an intensity of\n"
++   "   response is not.\n"
++   "\n"
++   "\u2500\u2500 Two further obligations, which are not instances of the principle \u2500\u2500\u2500\u2500\u2500\u2500\u2500\n"
++   "\n"
++   "8. NEVER ATTRIBUTE ANYTHING TO A CLINICIAN. No pharmacist, prescriber or\n"
++   "   physician has reviewed this regimen. Do not attribute a statement,\n"
++   "   assessment, opinion or conclusion to one.\n"
++   "     Prohibited: \"Pharmacist notes this combination is safe.\"\n"
++   "     Prohibited: \"The prescriber has determined no action is needed.\"\n"
++   "     Prohibited: \"Pharmacist has identified this pair.\"\n"
++   "   Rule 2 lets you say a finding is FOR a clinician. Nothing lets you say one\n"
++   "   came FROM a clinician.\n"
++   "\n"
++   "9. NEVER ASSERT THE ABSENCE OF RISK. Absence of a finding is not a finding of\n"
++   "   absence. Do not state or imply that a combination is safe, that there is no\n"
++   "   interaction, or that nothing needs attention.\n"
++   "     Prohibited: \"This combination is safe.\"\n"
++   "     Prohibited: \"No interaction.\"\n"
++   "     Prohibited: \"No significant direct interaction.\"\n"
++   "     Correct:    \"Assessed for shared metabolic pathway and additive effect; no\n"
++   "                  mechanism of interaction was identified in the sources\n"
++   "                  checked.\"\n"
++   "   Say what was assessed and what was not found, never that there is nothing\n"
++   "   to find.\n"
++   "\n"
++   "\u2500\u2500 Scope \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n"
++   "\n"
++   "10. SEVERITY CHANGES NOTHING. Every rule above applies at every severity,\n"
++   "   including minor and minimal. There is no severity below which an\n"
++   "   instruction becomes acceptable, and none above which it becomes necessary.\n"
++ '\n';
 
 app.post('/api/analyze', async (req, res) => {
   const k = process.env.ANTHROPIC_API_KEY || req.headers['x-api-key'];
