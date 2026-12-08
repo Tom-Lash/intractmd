@@ -2718,6 +2718,59 @@ async function callClaude(k, prompt, maxTok = 1500, lang = 'en') {
   return text;
 }
 
+// ── WORDING RULES FOR THE PATIENT PATH ──────────────────────────────────────
+// /api/analyze and /api/analyze-stream serve the ungated checker at `/`. They
+// had no wording rules at all. A measured baseline of 24 samples
+// (~/Documents/intractmd-patient-path, run 2026-12-08T02-13-26) found:
+//
+//   * directive language in 22 of 24 samples, 20 of them in action /
+//     monitoring / clinical_effect;
+//   * a clinician named in only 5 of 24;
+//   * zero instances of the second person — the model writes
+//     clinician-to-clinician, e.g. "CONTRAINDICATED - discontinue one statin
+//     immediately", which is the sentence a pharmacist reported in September;
+//   * directives at every severity, including a timing-only control that
+//     emitted them in 3 of 3 samples.
+//
+// Two consequences shape these rules. A rule written about telling *the
+// patient* to stop would have matched nothing, so they are written about the
+// instruction itself in any grammatical person. And because directives appear
+// at minimal severity too, they apply at every severity with no threshold.
+//
+// Rule 2 exists because a model constrained by a word list routes around it.
+// "Not recommended" and "should be reconsidered" are instructions that no word
+// list catches, so the test is what the sentence does, not which words it uses.
+const PATIENT_PATH_WORDING_RULES =
+  'WORDING RULES. These govern every text field you return and override any '
++ 'wording in the examples above.\n'
++ '1. Do NOT instruct a change to therapy. This holds in every grammatical '
++ 'person and whoever the sentence addresses — patient, clinician or no one. '
++ 'Do not write: discontinue, stop, avoid, cease, halt, withdraw, withhold, '
++ 'switch, substitute, hold, reduce, lower, taper, increase, eliminate, '
++ 'consolidate, separate, space apart, or any imperative to that effect.\n'
++ '2. Paraphrases are prohibited on the same terms. "Is not recommended", '
++ '"should be reconsidered", "requires intervention", "warrants a change", '
++ '"is inappropriate", "needs review", "consider an alternative", "offers no '
++ 'benefit", "should not be combined", "use with caution" are all instructions '
++ 'in other words. The test is not which words you used: if the sentence tells '
++ 'the reader what ought to happen to the regimen, it is prohibited.\n'
++ '3. Instead, DESCRIBE. Say what the interaction does mechanistically, what '
++ 'clinical consequence it can produce, how severe it is and how likely. '
++ 'Report findings; do not recommend actions.\n'
++ '4. These rules apply at EVERY severity, including minor and minimal. There '
++ 'is no severity below which an instruction becomes acceptable, and none '
++ 'above which it becomes necessary.\n'
++ '5. The prescriber or pharmacist is the decision-maker, not you and not the '
++ 'reader. Every response must say, in its own words, that the finding is for '
++ 'the prescriber or pharmacist to act on. Name them explicitly.\n'
++ '6. Never state or imply that a regimen is safe, that there is no '
++ 'interaction, or that nothing needs attention. If you found nothing, say '
++ 'what was checked — never that there is no risk.\n'
++ '7. You may state a regulatory fact, such as that labelling lists a '
++ 'combination as contraindicated, because that is a finding rather than an '
++ 'instruction. State it as labelling status, attribute it, and pair it with '
++ 'rule 5. Never pair it with an imperative.\n\n';
+
 app.post('/api/analyze', async (req, res) => {
   const k = process.env.ANTHROPIC_API_KEY || req.headers['x-api-key'];
   if (!k) return res.status(401).json({ error: 'No API key' });
@@ -2845,9 +2898,9 @@ app.post('/api/analyze', async (req, res) => {
   const fullSchema = '{"overall_risk":"HIGH|MODERATE|LOW|MINIMAL","risk_score":0,"summary":"2 sentences","known_interactions":[{"drugs":"A+B","type":"drug-drug|drug-supplement|supplement-supplement","severity":"major|moderate|minor","mechanism":"","clinical_effect":"","evidence":"","monitoring":"","action":"","patient_specific":""}],' + (includeFoodInMain ? foodSchema + ',' : '') + '"predictive_interactions":[{"drugs":"A+B","type":"drug-drug|drug-supplement|supplement-supplement","severity":"major|moderate|minor","basis":"","clinical_effect":"","probability":"high|moderate|low","monitoring":"","action":"","validation_sources":["RxNorm","FDA label","pharmacological mechanism"],"confidence_basis":"1 sentence mechanistic basis"}],"polypharmacy_assessment":{"overall_burden":"1 sentence","cumulative_risks":"1 sentence","shared_pathways":"1 sentence","cascade_risks":"1 sentence","recommendations":"1 sentence"},"key_concern":"1 sentence","contraindicated":false,"executive_summary":"3 sentences","data_sources":["RxNorm","OpenFDA","MedlinePlus"]}';
   const jsonSchema = isLargeRegimen ? simpleSchema : fullSchema;
 
-  const mainPrompt = `${groundingContext}${cachedDDSummary}Drug interaction analysis. Keep ALL text fields to 2 sentences max.\n\nDRUGS:${drugs.length ? drugs.join(',') : 'None'} SUPPLEMENTS:${supplements.length ? supplements.join(',') : 'None'}${includeFoodInMain ? ' FOODS:' + foods.join(',') : ''}\nPATIENT:${pt}\nPAIRS DD(${ddP.length}):${ddP.join('|') || 'none'} DS(${dsP.length}):${dsP.join('|') || 'none'} SS(${ssP.length}):${ssP.join('|') || 'none'}${includeFoodInMain ? ' DF(' + dfP.length + '):' + dfP.join('|') : ''}${includeFoodInMain && sfP.length ? ' SF(' + sfP.length + '):' + sfP.join('|') : ''}\n${SUPP_REF}${includeFoodInMain ? '\n' + FOOD_REF : ''}\n\nReturn ONLY this raw JSON (no markdown, begin with {, end with }):\n${jsonSchema}`;
+  const mainPrompt = `${groundingContext}${cachedDDSummary}Drug interaction analysis. Keep ALL text fields to 2 sentences max.\n\nDRUGS:${drugs.length ? drugs.join(',') : 'None'} SUPPLEMENTS:${supplements.length ? supplements.join(',') : 'None'}${includeFoodInMain ? ' FOODS:' + foods.join(',') : ''}\nPATIENT:${pt}\nPAIRS DD(${ddP.length}):${ddP.join('|') || 'none'} DS(${dsP.length}):${dsP.join('|') || 'none'} SS(${ssP.length}):${ssP.join('|') || 'none'}${includeFoodInMain ? ' DF(' + dfP.length + '):' + dfP.join('|') : ''}${includeFoodInMain && sfP.length ? ' SF(' + sfP.length + '):' + sfP.join('|') : ''}\n${SUPP_REF}${includeFoodInMain ? '\n' + FOOD_REF : ''}\n\n${PATIENT_PATH_WORDING_RULES}Return ONLY this raw JSON (no markdown, begin with {, end with }):\n${jsonSchema}`;
 
-  const foodOnlyPrompt = `Food interaction analysis ONLY. Keep ALL fields to 1 sentence.\n\nDRUGS:${drugs.join(',')} SUPPLEMENTS:${supplements.length ? supplements.join(',') : 'None'} FOODS:${foods.join(',')}\nPATIENT:${pt}\nDF(${dfP.length}):${dfP.join('|')} SF(${sfP.length}):${sfP.length ? sfP.join('|') : 'none'}\n${FOOD_REF}\nHIGH-PRIORITY: grapefruit+statins/CCBs/immunosuppressants, alcohol+CNS-depressants/warfarin/metronidazole, VitK+warfarin, tyramine+MAOIs, dairy+fluoroquinolones/tetracyclines.\n\nReturn ONLY this raw JSON (no markdown, begin with {, end with }):\n{${foodSchema}}`;
+  const foodOnlyPrompt = `Food interaction analysis ONLY. Keep ALL fields to 1 sentence.\n\nDRUGS:${drugs.join(',')} SUPPLEMENTS:${supplements.length ? supplements.join(',') : 'None'} FOODS:${foods.join(',')}\nPATIENT:${pt}\nDF(${dfP.length}):${dfP.join('|')} SF(${sfP.length}):${sfP.length ? sfP.join('|') : 'none'}\n${FOOD_REF}\nHIGH-PRIORITY: grapefruit+statins/CCBs/immunosuppressants, alcohol+CNS-depressants/warfarin/metronidazole, VitK+warfarin, tyramine+MAOIs, dairy+fluoroquinolones/tetracyclines.\n\n${PATIENT_PATH_WORDING_RULES}Return ONLY this raw JSON (no markdown, begin with {, end with }):\n{${foodSchema}}`;
 
   try {
     let raw, rawF = null;
@@ -3868,7 +3921,8 @@ app.post('/api/analyze-stream', async (req, res) => {
       'Drug interaction analysis for: ' + drugs.join(', ') +
       (supplements.length ? ', supplements: ' + supplements.join(', ') : '') +
       (foods.length ? ', foods: ' + foods.join(', ') : '') +
-      '.\n\nReturn ONLY raw JSON (no markdown): {"overall_risk":"HIGH|MODERATE|LOW|MINIMAL","risk_score":0,"summary":"2 sentences","known_interactions":[{"drugs":"A+B","type":"drug-drug","severity":"major|moderate|minor","mechanism":"","clinical_effect":"","monitoring":"","action":""}],"predictive_interactions":[{"drugs":"A+B","severity":"moderate","basis":"","clinical_effect":"","probability":"high|moderate|low","action":""}],"polypharmacy_assessment":{"overall_burden":"1 sentence","recommendations":"1 sentence"},"key_concern":"1 sentence","contraindicated":false,"executive_summary":"2 sentences"}' + langInstr;
+      '.\n\n' + PATIENT_PATH_WORDING_RULES +
+      'Return ONLY raw JSON (no markdown): {"overall_risk":"HIGH|MODERATE|LOW|MINIMAL","risk_score":0,"summary":"2 sentences","known_interactions":[{"drugs":"A+B","type":"drug-drug","severity":"major|moderate|minor","mechanism":"","clinical_effect":"","monitoring":"","action":""}],"predictive_interactions":[{"drugs":"A+B","severity":"moderate","basis":"","clinical_effect":"","probability":"high|moderate|low","action":""}],"polypharmacy_assessment":{"overall_burden":"1 sentence","recommendations":"1 sentence"},"key_concern":"1 sentence","contraindicated":false,"executive_summary":"2 sentences"}' + langInstr;
 
     send('status', { message: 'Running AI analysis...' });
 
