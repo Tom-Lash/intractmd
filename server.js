@@ -2689,8 +2689,33 @@ async function callClaude(k, prompt, maxTok = 1500, lang = 'en') {
       messages: [{ role: 'user', content: prompt }]
     })
   });
+  // A failed model call must fail. It used to return the literal '{}', which
+  // tryParseJSON turns into a truthy empty object — so the caller's retry never
+  // fired, its catch never ran, and /api/analyze answered HTTP 200 carrying no
+  // interactions at all. Any upstream failure (bad or revoked key, rate limit,
+  // overload, 5xx) took that path, which is exactly when it matters most.
+  //
+  // Nothing here is ever allowed to read as "no interactions were found".
+  if (!r.ok) {
+    let detail = '';
+    try {
+      const body = await r.json();
+      detail = (body && body.error && (body.error.message || body.error.type)) || '';
+    } catch (_) { /* non-JSON error body */ }
+    const err = new Error('Model call failed: HTTP ' + r.status
+      + (detail ? ' \u2014 ' + String(detail).slice(0, 200) : ''));
+    err.upstream = true;
+    err.status = r.status;
+    throw err;
+  }
   const data = await r.json();
-  return (data.content && data.content[0] && data.content[0].text) || '{}';
+  const text = data && data.content && data.content[0] && data.content[0].text;
+  if (!text) {
+    const err = new Error('Model call returned no content');
+    err.upstream = true;
+    throw err;
+  }
+  return text;
 }
 
 app.post('/api/analyze', async (req, res) => {
@@ -2857,7 +2882,19 @@ app.post('/api/analyze', async (req, res) => {
     res.json(result);
 
   } catch (e) {
-    res.status(502).json({ error: e.message });
+    // Reaching here means the analysis did not complete. The client renders
+    // this `error` string to the patient verbatim (index.src.html:1854), so it
+    // has to say so plainly. It must never read as an absence of risk — same
+    // principle as the outreach empty state: never assert that there is none.
+    console.error('[ANALYZE] analysis did not complete:', (e && e.message) || e);
+    res.status(502).json({
+      error: 'The interaction analysis could not be completed, so your '
+           + 'medications have not been checked. This is a problem with the '
+           + 'analysis service, not a result. Please try again in a few minutes.',
+      failure: 'analysis_incomplete',
+      detail: (e && e.message) || 'unknown error',
+      upstream: !!(e && e.upstream),
+    });
   }
 });
 
