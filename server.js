@@ -4471,8 +4471,17 @@ function buildEvidence(concern, sourceKeys) {
 }
 
 const CLASS_OF = {
-  opioid: ['oxycodone','hydrocodone','morphine','tramadol','fentanyl','methadone','meperidine','codeine','hydromorphone'],
-  benzodiazepine: ['alprazolam','lorazepam','clonazepam','diazepam','temazepam','chlordiazepoxide'],
+  // Opioid and benzodiazepine membership follows the geriatric specification.
+  // Both lists were short: 9 opioids against the spec's 12 and 6 benzodiazepines
+  // against 12, so opioid-plus-benzodiazepine — a Critical finding carrying an
+  // FDA boxed warning — did not fire for buprenorphine, oxymorphone, tapentadol,
+  // midazolam, oxazepam, triazolam or estazolam, all of which are selectable in
+  // this surface's own autocomplete. Entries are added, never removed, so the
+  // change can only raise detection.
+  opioid: ['oxycodone','hydrocodone','morphine','tramadol','fentanyl','methadone','meperidine','codeine','hydromorphone',
+           'buprenorphine','oxymorphone','tapentadol'],
+  benzodiazepine: ['alprazolam','lorazepam','clonazepam','diazepam','temazepam','chlordiazepoxide',
+                   'clorazepate','estazolam','flurazepam','midazolam','oxazepam','triazolam'],
   gabapentinoid: ['gabapentin','pregabalin'],
   anticholinergic: ['diphenhydramine','hydroxyzine','amitriptyline','paroxetine','oxybutynin','cyclobenzaprine','tolterodine','benztropine'],
 };
