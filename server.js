@@ -512,15 +512,14 @@ function writeFileCache(dir, slug, data) {
 //
 // WHAT IS AND IS NOT PROTECTED
 // ----------------------------
-// This gates the PAGES, not the API endpoints behind them. The endpoints are
-// left open deliberately: /api/analyze and several others are shared with the
-// patient app, and locking a shared endpoint would break the public tool.
-// Someone who knows an API URL could still call it directly.
+// This gates the three PAGES and the two analysis endpoints that only they call:
+// /api/proactive-analyze and /api/deprescribing-analyze. Those return
+// clinician-worded renal output, which must stay behind the clinical surface
+// boundary (reviewer ruling, 18 December 2026).
 //
-// That is an acceptable trade for a pilot gate — the purpose here is to stop
-// the surfaces being browsable, not to secure the compute. Locking the
-// institutional-only endpoints is a sensible second step once the live patient
-// app's API usage has been confirmed.
+// Every other endpoint is left open deliberately: /api/analyze,
+// /api/analyze-stream and several others serve the public patient app, and
+// locking a shared endpoint would break it.
 //
 // CREDENTIALS
 // -----------
@@ -542,7 +541,8 @@ function writeFileCache(dir, slug, data) {
 // would leave the string table open to anyone who requested it directly.
 // The gate is session-based, so a logged-in pilot user's cookie authenticates
 // this subresource the same way it authenticates the page.
-const PILOT_PATHS = ['/proactive', '/clinical', '/deprescribing', '/i18n.js'];
+const PILOT_PATHS = ['/proactive', '/clinical', '/deprescribing', '/i18n.js',
+  '/api/proactive-analyze', '/api/deprescribing-analyze'];
 
 function loadPilotUsers() {
   const users = {};
@@ -631,11 +631,16 @@ app.get('/app', (req, res) => {
 });
 
 app.use((req, res, next) => {
+  // Lower-cased because Express matches routes case-insensitively: without this,
+  // /API/Proactive-Analyze reaches the handler without matching the gate.
+  const reqPath = req.path.toLowerCase();
   const gated = PILOT_PATHS.some(
-    p => req.path === p || req.path.startsWith(p + '/')
+    p => reqPath === p || reqPath.startsWith(p + '/')
   );
   if (!gated) return next();
+  const isApi = reqPath.startsWith('/api/');
   if (PILOT_USER_COUNT === 0) {
+    if (isApi) return res.status(503).json({ error: 'This IntractMD surface is not currently available.' });
     return res.status(503).send(
       'This IntractMD surface is not currently available. ' +
       'Contact Resolve Medical at 216-509-0672 or info@resolve.med.'
@@ -649,6 +654,12 @@ app.use((req, res, next) => {
     const [u, p] = decoded.split(':');
     const users = loadPilotUsers();
     if (u && users[u] && users[u] === p) return next();
+  }
+  // An API caller gets a 401 challenge. Redirecting it to the login page would
+  // answer a data request with a 200 and a page of HTML.
+  if (isApi) {
+    res.setHeader('WWW-Authenticate', 'Basic realm="IntractMD Pilot Access"');
+    return res.status(401).json({ error: 'Your session has ended. Please sign in again.' });
   }
   if (!res.headersSent) return res.redirect('/login?next=' + encodeURIComponent(req.path));
 });

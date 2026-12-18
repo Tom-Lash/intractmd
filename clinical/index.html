@@ -1040,7 +1040,10 @@ async function runDDI() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ drugs: [...drugs], prompt, intake: IntractMD.intake.read(), surface: 'clinical' })
     });
-    ddiData = await resp.json();
+    const body = await resp.json();
+    // A refused or failed request must never render as "no interactions".
+    if (!resp.ok || !body || body.error) throw new Error((body && body.error) || 'The analysis did not complete.');
+    ddiData = body;
     supplementData = ddiData;
     renderDDIResult();
     IntractMD.intake.renderResult(document.getElementById('renalResult'), ddiData && ddiData.renal);
@@ -1069,6 +1072,7 @@ async function runDDI() {
     };
     window._clinResult = null; // outreach not yet generated
   } catch(e) {
+    document.getElementById('ddiResult').style.display = 'block';
     document.getElementById('ddiResult').innerHTML = '<div style="color:red;font-size:13px;">Error: ' + e.message + '</div>';
   }
   btn.disabled = false;
