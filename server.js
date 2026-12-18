@@ -629,8 +629,11 @@ app.get('/app', (req, res) => {
 });
 
 app.use((req, res, next) => {
+  // Lower-cased because Express matches routes case-insensitively: without this,
+  // /Proactive reaches the page without matching the gate.
+  const reqPath = req.path.toLowerCase();
   const gated = PILOT_PATHS.some(
-    p => req.path === p || req.path.startsWith(p + '/')
+    p => reqPath === p || reqPath.startsWith(p + '/')
   );
   if (!gated) return next();
   if (PILOT_USER_COUNT === 0) {
