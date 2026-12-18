@@ -74,3 +74,7 @@ test_fda_api*.py
 # gaps with dates against them; kept out of the repo deliberately and shared
 # with reviewers directly.
 review-worklist.md
+
+# Per-PR step reports. Working documents written while a change is built,
+# not deliverables; the PR description carries what reviewers need.
+reports/
