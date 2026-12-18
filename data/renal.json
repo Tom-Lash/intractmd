@@ -1,0 +1,150 @@
+{
+  "_spec": "IntractMD Geriatric Risk Rules Specification, rev 92, \"Renal function and dose cutoffs\". Ported from intractmd-geriatric-engine data/renal.json at 8a61971, where every value was checked against the spec and 58 of 60 dossier figures reproduce. Read by renal.js; eCrCl in mL/min.",
+  "cutoffs": {
+    "gabapentin": {
+      "below": 60,
+      "high_risk_below": 50,
+      "action": "Wholly renally cleared. Ataxia, myoclonus, falls - reduce or discontinue"
+    },
+    "pregabalin": {
+      "below": 60,
+      "action": "Reduce daily dose 50% at 30-59, 75% at 15-29"
+    },
+    "dabigatran": {
+      "below": 30,
+      "action": "Contraindicated - major haemorrhage risk; avoid or switch"
+    },
+    "rivaroxaban": {
+      "below": 50,
+      "avoid_below": 15,
+      "action": "Rivaroxaban 15 mg daily at 15-50"
+    },
+    "edoxaban": {
+      "below": 50,
+      "avoid_below": 15,
+      "action": "Edoxaban 30 mg daily at 15-50"
+    },
+    "enoxaparin": {
+      "below": 30,
+      "action": "Treatment dose to 1 mg/kg once daily"
+    },
+    "nitrofurantoin": {
+      "below": 30,
+      "action": "Avoid - ineffective urinary concentration, pulmonary and neuropathic toxicity (Beers 2023)"
+    },
+    "trimethoprim-sulfamethoxazole": {
+      "below": 30,
+      "avoid_below": 15,
+      "action": "Halve dose at 15-30, avoid below 15. Hyperkalaemia and AKI risk"
+    },
+    "ciprofloxacin": {
+      "below": 50,
+      "action": "Extend interval. Delirium and tendon rupture risk"
+    },
+    "levofloxacin": {
+      "below": 50,
+      "action": "Extend interval (every 48 h). Delirium and tendon rupture risk"
+    },
+    "famotidine": {
+      "below": 50,
+      "action": "Halve dose, 20 mg/day maximum, to prevent confusion and delirium"
+    },
+    "metformin": {
+      "below": 45,
+      "avoid_below": 30,
+      "action": "Maximum 1,000 mg/day at 30-44; stop below 30 - lactic acidosis"
+    },
+    "spironolactone": {
+      "below": 30,
+      "action": "Avoid - potassium retention, life-threatening hyperkalaemia"
+    },
+    "eplerenone": {
+      "below": 30,
+      "action": "Avoid - potassium retention, life-threatening hyperkalaemia"
+    },
+    "digoxin": {
+      "below": 50,
+      "action": "Cap at 0.125 mg/day and check trough - narrow therapeutic index"
+    },
+    "colchicine": {
+      "below": 30,
+      "action": "Avoid chronic daily dosing - neuromyopathy, marrow suppression"
+    },
+    "baclofen": {
+      "below": 60,
+      "avoid_below": 30,
+      "action": "Rapid encephalopathy and coma in impaired function"
+    },
+    "morphine": {
+      "below": 50,
+      "avoid_below": 30,
+      "action": "Active metabolites accumulate - prolonged respiratory depression"
+    },
+    "codeine": {
+      "below": 50,
+      "avoid_below": 30,
+      "action": "Active metabolites accumulate - prolonged respiratory depression"
+    },
+    "tramadol": {
+      "below": 50,
+      "avoid_below": 30,
+      "action": "Active metabolites accumulate - prolonged respiratory depression"
+    }
+  },
+  "_not_built": {
+    "oral_nsaid_cutoff": "Spec row \"Oral NSAIDs (all) < 60; avoid < 30\" is NOT wired in PR 1. The reviewer ruled on 15 December that rule 5, cascade 3 and this cutoff must read ONE NSAID list. That list lives in the engine (cascades.json groups.oral_nsaid); ddi-checker has no copy, and making one here would create the duplicated, divergent list the ruling exists to prevent. Decide where the single list lives first."
+  },
+  "apixaban": {
+    "_why_separate": "Not an eCrCl cutoff. Two of three criteria, and the only renal check that runs with no age at all because two of the three are age-free (spec rev 92).",
+    "criteria": {
+      "scr_at_or_above": 1.5,
+      "age_at_or_above": 80,
+      "weight_kg_at_or_below": 60
+    },
+    "criteria_needed": 2,
+    "action": "Reduce to 2.5 mg twice daily when any two of three criteria are met"
+  },
+  "hard_cutoffs": [
+    30,
+    50,
+    60
+  ],
+  "borderline_bands": [
+    [
+      30,
+      40
+    ],
+    [
+      50,
+      60
+    ]
+  ],
+  "sweep_inches": {
+    "female": [
+      60,
+      67
+    ],
+    "male": [
+      65,
+      73
+    ]
+  },
+  "devine": {
+    "base_kg": {
+      "male": 50,
+      "female": 45.5
+    },
+    "per_inch_over_60": 2.3,
+    "_note": "Verified against the spec's own figures: male 5'5\"=61.5, 6'1\"=79.9, 5'2\"=54.6; female 4'10\"=40.9."
+  },
+  "weight_selection": {
+    "_spec": "rev 92, \"Which weight\", resolved 30 November.",
+    "actual_when": "ABW < IBW",
+    "ideal_when": "IBW <= ABW <= 1.20 x IBW",
+    "adjusted_when": "ABW > 1.20 x IBW",
+    "adjusted_factor": 0.4,
+    "_factor_check": "0.4 is not stated outright but is forced by the spec: at ABW = 1.20 x IBW the adjusted weight is 1.08 x IBW, and the spec says the rule \"drops from 1.08 x IBW to IBW\" at that boundary. IBW + 0.4 x (1.20 IBW - IBW) = 1.08 IBW. Derived, not assumed."
+  },
+  "borderline_wording_clinician": "Borderline kidney clearance for this drug. Minor dehydration or weight loss can necessitate dose changes. Verify a serum creatinine laboratory value within the last 3–6 months, watch closely for side effects, and confirm any renally adjusted-dose at your next visit.",
+  "_borderline_wording_source": "Verbatim from spec rev 92, \"The borderline band\", his suggested wording. Clinician surfaces only."
+}

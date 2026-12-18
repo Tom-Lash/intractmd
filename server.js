@@ -32,6 +32,8 @@ const express = require('express');
 const fetch = require('node-fetch');
 const path = require('path');
 const fs = require('fs');
+// Creatinine clearance and renal cutoffs for the gated surfaces (PR 1, spec rev 92).
+const { assessRenal } = require('./renal.js');
 
 const app = express();
 
@@ -3613,6 +3615,28 @@ function calcPcprsFromDD(cachedDDInteractions) {
 
 app.get('/proactive', (req, res) => { res.sendFile(require('path').join(__dirname, 'proactive', 'index.html')); });
 app.post('/api/proactive-analyze', async (req, res) => {
+  // PR 1: every successful response carries a `renal` block, computed here on the
+  // server from the optional `intake` the surface sends. This handler has five
+  // separate success returns (cache hit, AI, three fallbacks), so the block is
+  // attached once here rather than at each. Error bodies are left untouched.
+  // `surface: 'clinical'` selects clinician wording; anything else gets patient wording.
+  {
+    const sendJson = res.json.bind(res);
+    res.json = (body) => {
+      if (body && typeof body === 'object' && !Array.isArray(body) && !body.error && res.statusCode < 400) {
+        try {
+          const surface = req.body && req.body.surface === 'clinical' ? 'clinician' : 'patient';
+          // A copy, not a mutation: the cache-hit path can hand back a shared object.
+          body = Object.assign({}, body, { renal: assessRenal((req.body && req.body.drugs) || [], req.body && req.body.intake, surface) });
+        } catch (e) {
+          console.error('[RENAL] proactive-analyze:', e.message);
+          body = Object.assign({}, body);
+          body.renal = { assessed: false, statement: 'Kidney clearance could not be calculated because of an internal error.', findings: [] };
+        }
+      }
+      return sendJson(body);
+    };
+  }
   try {
     const { drugs, lang } = req.body;
     const langInstr = lang==='es' ? '\nIMPORTANT: Write ALL text fields (risk_title, mechanism, action, monitoring_notes) in Spanish. Keep severity values in English (Critical/High/Moderate/Low/Minimal). Keep drug names in their original form.' : '';
@@ -4753,7 +4777,9 @@ app.post('/api/deprescribing-analyze', async (req, res) => {
       age_disclosure: ranked.age_disclosure,
       age_known: ranked.ageKnown,
       drug_count: drugs.length,
-      ranking_basis: 'published_criteria_with_delta'
+      ranking_basis: 'published_criteria_with_delta',
+      // PR 1: creatinine clearance from the optional intake block. Clinician surface.
+      renal: assessRenal(drugs, req.body.intake, 'clinician')
     });
 
 
