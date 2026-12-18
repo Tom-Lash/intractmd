@@ -195,6 +195,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--warm);color:va
 .explain-tier-dot{width:12px;height:12px;border-radius:50%;flex-shrink:0}
 .acd{position:absolute;background:#fff;border:1.5px solid var(--forest);border-radius:0 0 8px 8px;width:100%;max-height:200px;overflow-y:auto;z-index:100;display:none}.acd-item{padding:8px 13px;font-size:13px;cursor:pointer;color:var(--tx)}.acd-item:hover{background:var(--amber-bg)}.input-wrap{position:relative;flex:1}</style>
 <script src="/i18n.js"></script>
+<script src="/intake.js"></script>
 <script>var tt=window.IntractMD.i18n.t, t=tt;</script>
 <!-- Google Analytics -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-JMVMREWQT1"></script>
@@ -276,6 +277,10 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--warm);color:va
     <div class="tray" id="tray">
       <span class="tray-hint" id="tray-hint">No medications added yet</span>
     </div>
+
+    <!-- PR 1: shared intake block (public/intake.js). Display only; clearance is computed server-side. -->
+    <div id="intakeMount"></div>
+    <script>IntractMD.intake.mount(document.getElementById('intakeMount'));</script>
   </div>
 
   <button class="btn-analyze" id="analyzeBtn" onclick="runAnalysis()" disabled>
@@ -295,6 +300,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--warm);color:va
   </div>
 
   <div class="results" id="results" style="display:none">
+    <div id="renalResult"></div>
 
     <div class="risk-banner" id="riskBanner">
       <div class="risk-dial" id="riskDial">
@@ -465,7 +471,7 @@ async function runAnalysis(){
 
   let result;
   try{
-    const payload=JSON.stringify({drugs:Array.from(drugs),prompt,lang:IntractMD.i18n.getLang()});
+    const payload=JSON.stringify({drugs:Array.from(drugs),prompt,lang:IntractMD.i18n.getLang(),intake:IntractMD.intake.read(),surface:'proactive'});
     // Use simple fetch — cache returns in <200ms so streaming adds no value
     const resp=await fetch('/api/proactive-analyze',{
       method:'POST',
@@ -486,6 +492,7 @@ async function runAnalysis(){
   const resultsDiv=document.getElementById('results');
   if(resultsDiv)resultsDiv.style.display='block';
   renderResults(result);
+  IntractMD.intake.renderResult(document.getElementById('renalResult'), result.renal);
   window._proactiveResult = result;
   window._proactiveDrugs = Array.from(drugs);
   btn.disabled=false;

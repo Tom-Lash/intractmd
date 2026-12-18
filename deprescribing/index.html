@@ -230,6 +230,7 @@ body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--tx);min-hei
   .delta-badge{display:none}
 }
 </style>
+<script src="/intake.js"></script>
 </head>
 <body>
 
@@ -304,6 +305,10 @@ body{font-family:'Inter',sans-serif;background:var(--bg);color:var(--tx);min-hei
         <button type="button" class="qchip" onclick="loadChip(['amiodarone','digoxin','warfarin','furosemide','spironolactone'])">Heart Failure Regimen</button>
       </div>
     </div>
+
+    <!-- PR 1: shared intake block (public/intake.js). Display only; clearance is computed server-side. -->
+    <div id="intakeMount"></div>
+    <script>IntractMD.intake.mount(document.getElementById('intakeMount'));</script>
 
     <button class="btn btn-analyze" id="analyze-btn" onclick="analyze()" disabled>
       <i class="ti ti-brain"></i> <span id="analyze-btn-txt">Analyze Deprescribing Opportunities</span>
@@ -622,7 +627,7 @@ async function analyze(){
     const res = await fetch('/api/deprescribing-analyze', {
       method:'POST',
       headers:{'Content-Type':'application/json','x-api-key':API_KEY},
-      body: JSON.stringify({drugs:drugs})
+      body: JSON.stringify({drugs:drugs, intake:IntractMD.intake.read()})
     });
     const data = await res.json();
     window._lastAnalysisData = data;
@@ -631,6 +636,10 @@ async function analyze(){
       resultsEl.innerHTML='<div class="card"><div class="empty"><i class="ti ti-alert-circle"></i><p>'+data.error+'</p></div></div>';
     } else {
       renderResults(data);
+      // PR 1: renal block above the ranking. renderResults replaces #results, so insert after it.
+      const renalEl = document.createElement('div');
+      IntractMD.intake.renderResult(renalEl, data.renal);
+      resultsEl.insertBefore(renalEl, resultsEl.firstChild);
     }
   } catch(e) {
     resultsEl.innerHTML='<div class="card"><div class="empty"><i class="ti ti-wifi-off"></i><p>Connection error. Please try again.</p></div></div>';

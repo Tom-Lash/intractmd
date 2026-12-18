@@ -195,6 +195,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:#EEF2F7;color:var(--
 }
 </style>
 <script src="/i18n.js"></script>
+<script src="/intake.js"></script>
 <script>var tt=window.IntractMD.i18n.t;</script>
 <!-- Google Analytics -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-JMVMREWQT1"></script>
@@ -369,6 +370,9 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:#EEF2F7;color:var(--
             </select>
           </div>
         </div>
+        <!-- PR 1: shared intake block (public/intake.js). Display only; clearance is computed server-side. -->
+        <div id="intakeMount"></div>
+        <script>IntractMD.intake.mount(document.getElementById('intakeMount'));</script>
       </div>
 
       <!-- STEP 2: MEDICATION LIST -->
@@ -406,6 +410,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:#EEF2F7;color:var(--
           <div id="ddi-ph-sub" style="font-size:12px;">Analysis pulls from 124,750-pair cache — results in under 1 second</div>
         </div>
         <div id="ddiResult" style="display:none;"></div>
+        <div id="renalResult"></div>
       </div>
 
       <!-- STEP 4: RISK FACTORS -->
@@ -1033,11 +1038,12 @@ async function runDDI() {
     const resp = await fetch('/api/proactive-analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ drugs: [...drugs], prompt })
+      body: JSON.stringify({ drugs: [...drugs], prompt, intake: IntractMD.intake.read(), surface: 'clinical' })
     });
     ddiData = await resp.json();
     supplementData = ddiData;
     renderDDIResult();
+    IntractMD.intake.renderResult(document.getElementById('renalResult'), ddiData && ddiData.renal);
     renderSupplementResults();
     const autoFactors = autoComputeFactors([...drugs]);
     Object.assign(selectedFactors, autoFactors);
