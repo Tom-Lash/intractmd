@@ -1028,14 +1028,25 @@ async function runDDI() {
   const btn = document.getElementById('ddiBtn');
   btn.disabled = true;
   btn.innerHTML = '<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i> Analyzing...';
+  resetAnalysis();
   try {
-    const prompt = buildProactivePrompt([...drugs]);
+    // No prompt is sent: the server's own asks for the score, the drug-drug
+    // interactions and the warnings, which are the fields this page displays.
     const resp = await fetch('/api/proactive-analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ drugs: [...drugs], prompt })
+      body: JSON.stringify({ drugs: [...drugs] })
     });
-    ddiData = await resp.json();
+    const body = await resp.json();
+    if(!resp.ok || !body || body.error) throw new Error((body && body.error) || 'HTTP ' + resp.status);
+    if(body.partial || !Number.isFinite(body.pcprs) || !body.risk_tier ||
+       !Array.isArray(body.drug_interactions) || !Array.isArray(body.warnings)) {
+      renderIncompleteAnalysis(body);
+      btn.disabled = false;
+      btn.innerHTML = '<i class="ti ti-refresh"></i> '+tt('clinical.ddi.rerun');
+      return;
+    }
+    ddiData = body;
     supplementData = ddiData;
     renderDDIResult();
     renderSupplementResults();
@@ -1063,14 +1074,61 @@ async function runDDI() {
     };
     window._clinResult = null; // outreach not yet generated
   } catch(e) {
-    document.getElementById('ddiResult').innerHTML = '<div style="color:red;font-size:13px;">Error: ' + e.message + '</div>';
+    resetAnalysis();
+    renderIncompleteAnalysis(null, e.message);
   }
   btn.disabled = false;
   btn.innerHTML = '<i class="ti ti-refresh"></i> '+tt('clinical.ddi.rerun');
 }
 
-function buildProactivePrompt(drugList) {
-  return 'You are a clinical pharmacologist for IntractMD Proactive.\n\nGenerate a supplement and food interaction profile for: ' + drugList.join(', ') + '\n\nReturn ONLY valid JSON:\n{"drug":"' + drugList[0] + '","drug_class":"<class>","key_pathways":["<CYP or pathway>"],"avoid_supplements":[{"name":"<name>","severity":"<Critical|High|Moderate>","mechanism":"<mechanism>","action":"<instruction>"}],"caution_supplements":[],"avoid_foods":[{"name":"<food>","severity":"<Critical|High|Moderate>","mechanism":"<mechanism>","action":"<instruction>"}],"caution_foods":[],"monitoring_notes":"<1-2 sentences>"}';
+// Clears everything derived from an analysis. Called before each run, so a failed
+// run can never leave an earlier regimen's findings on screen, in a letter or in
+// the printed report.
+function resetAnalysis() {
+  ddiData = null;
+  supplementData = null;
+  window._clinPayload = null;
+  window._clinResult = null;
+  document.getElementById('generateBtn').disabled = true;
+  ['briefingBtnWrap', 'ddiPlaceholder', 'outputSection', 'reportBtns'].forEach(id => {
+    const n = document.getElementById(id);
+    if(n) n.style.display = 'none';
+  });
+  const supp = document.getElementById('supplementResults');
+  if(supp) supp.innerHTML = '';
+  ['step3-num', 'step4-num', 'step5-num', 'step6-num'].forEach(id => {
+    const n = document.getElementById(id);
+    if(n) n.className = 'step-num';
+  });
+  updateCounts();
+}
+
+function escText(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+}
+
+// A failed or incomplete analysis. Shows no score and no "none found" statement,
+// and lists any interactions that are known regardless.
+function renderIncompleteAnalysis(body, reason) {
+  const el = document.getElementById('ddiResult');
+  const known = ((body && body.drug_interactions) || []).concat((body && body.warnings) || []);
+  el.style.display = 'block';
+  el.innerHTML = '<div id="ddiIncomplete" role="alert" style="padding:12px 14px;border-radius:10px;background:#fdf3e3;border:2px solid #D4860A;">'
+    + '<div style="font-weight:700;font-size:14px;color:#7a4a00;margin-bottom:4px;">' + tt('clinical.ddi.incompleteTitle') + '</div>'
+    + '<div style="font-size:13px;color:#5a3a00;">' + tt('clinical.ddi.incompleteBody') + (reason ? ' (' + escText(reason) + ')' : '') + '</div>'
+    + (known.length ? '<div style="font-weight:700;font-size:13px;margin:10px 0 4px;">' + tt('clinical.ddi.incompleteKnown') + '</div>'
+      + known.map(w => '<div style="font-size:13px;padding:6px 0;border-top:1px solid #ecd9b0;"><strong>' + escText(w.severity) + ': '
+        + escText(w.drug_a || w.drug) + ' + ' + escText(w.drug_b || w.interacts_with) + '</strong><br/>' + escText(w.mechanism) + '</div>').join('') : '')
+    + '</div>';
+  const supp = document.getElementById('supplementResults');
+  if(supp) supp.innerHTML = '<div style="font-size:13px;color:#7a4a00;">' + tt('clinical.ddi.incompleteTitle') + '</div>';
+}
+
+// Pairs the server holds no data on, when it answered from saved data alone.
+function uncheckedPairsHtml(data) {
+  const p = (data && data.pairs_not_checked) || [];
+  return p.length ? '<div class="pairs-not-checked" style="font-size:13px;color:#7a4a00;background:#fdf3e3;border:1px solid #D4860A;border-radius:8px;padding:8px 12px;margin:10px 0;"><strong>'
+    + tt('clinical.ddi.notChecked') + ' (' + p.length + ')</strong> ' + p.map(escText).join('; ') + '</div>' : '';
 }
 
 function renderDDIResult() {
@@ -1124,6 +1182,8 @@ function renderDDIResult() {
     + (nMod>0?'<span style="padding:4px 10px;border-radius:20px;font-size:12px;font-weight:700;background:#fdf3e3;color:#D4860A;border:1px solid #e8cc80">'+nMod+' Moderate</span>':'')
     + '</div>';
 
+  html += uncheckedPairsHtml(ddiData);
+
   // Critical banner
   if(critItems.length){
     html += '<div style="margin-bottom:12px;padding:12px 14px;border-radius:10px;background:#fce8e8;border:2px solid #CC0000;">'
@@ -1160,7 +1220,7 @@ function renderDDIResult() {
     html += '</div>';
   }
 
-  if(!allItems.length){
+  if(!allItems.length && !(ddiData.pairs_not_checked||[]).length){
     html += '<div style="font-size:13px;color:var(--text3);">'+tt('clinical.ddi.none')+'</div>';
   }
   html += '</div>';
@@ -1457,6 +1517,8 @@ function buildClinicalReport(result, payload){
   html += '</div>'; // end summary box
 
   // ── DETAIL SECTIONS ──────────────────────────────────────────────────────
+  html += uncheckedPairsHtml(ddi);
+
   // DDI findings
   if(interactions.length){
     html += '<div class="er-section">';
@@ -1467,7 +1529,7 @@ function buildClinicalReport(result, payload){
       const sb = sevBg[i.severity]||'#f4f7fb';
       html += '<tr>'
         + '<td><span class="er-sev" style="background:' + sb + ';color:' + sc + '">' + i.severity + '</span></td>'
-        + '<td style="font-weight:600">' + (i.drug1||'') + ' + ' + (i.drug2||'') + '</td>'
+        + '<td style="font-weight:600">' + (i.drug_a||i.drug1||'') + ' + ' + (i.drug_b||i.drug2||'') + '</td>'
         + '<td>' + (i.mechanism||i.description||'—') + '</td>'
         + '<td style="font-style:italic;color:#666">' + (i.action||'—') + '</td>'
         + '</tr>';

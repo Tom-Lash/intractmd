@@ -3645,6 +3645,9 @@ Return ONLY valid JSON:
           drug_a: p.drugA, drug_b: p.drugB, severity: p.severity,
           mechanism: p.mechanism, action: 'Consult your pharmacist or physician.'
         }));
+        // Pairs with no saved data were not checked on this route. Say so, rather
+        // than letting their absence from the list read as "no interaction".
+        profileLookup.result.pairs_not_checked = ddLookup.missing.map(([a, b]) => a + ' + ' + b);
       }
       return res.json(profileLookup.result);
     }
@@ -3776,8 +3779,19 @@ Return ONLY valid JSON:
         avoid_foods: [],
         monitoring_notes: 'Full supplement/food analysis is taking longer than expected — please retry shortly for complete results.',
         dimensions,
+        pairs_not_checked: pairCacheLookup.missing.map(([a, b]) => a + ' + ' + b),
         partial: true
       };
+    };
+
+    // Interactions already in the pair cache are always included, whether or not
+    // the AI repeated them. The AI's own rows are kept for pairs we hold no data on.
+    const withKnownInteractions = (aiRows) => {
+      const known = buildProactiveFallback().drug_interactions;
+      const saved = new Set(cachedDDPairs.map(p => pairKey(String(p.drugA), String(p.drugB))));
+      const extra = (Array.isArray(aiRows) ? aiRows : []).filter(i =>
+        i && i.drug_a && i.drug_b && !saved.has(pairKey(String(i.drug_a), String(i.drug_b))));
+      return known.concat(extra);
     };
 
     let raw;
@@ -3809,11 +3823,32 @@ Return ONLY valid JSON:
     }
     try {
       const parsed = JSON.parse(m[0]);
-      try {
-        extractProactiveProfiles(drugs, profileLookup.missing, parsed.warnings)
-          .forEach(profile => writeProactiveProfile(profile.drug, profile));
-      } catch (cacheWriteErr) {
-        console.error('[PROACTIVE CACHE WRITE]', cacheWriteErr.message);
+      // Without a warnings list there is nothing to save: writing a profile here
+      // would store "no warnings" for a drug that was never assessed.
+      if (Array.isArray(parsed.warnings)) {
+        try {
+          extractProactiveProfiles(drugs, profileLookup.missing, parsed.warnings)
+            .forEach(profile => writeProactiveProfile(profile.drug, profile));
+        } catch (cacheWriteErr) {
+          console.error('[PROACTIVE CACHE WRITE]', cacheWriteErr.message);
+        }
+      }
+      parsed.drug_interactions = Array.isArray(parsed.drug_interactions) ? parsed.drug_interactions : null;
+      const complete = Number.isFinite(parsed.pcprs) && typeof parsed.risk_tier === 'string' &&
+        parsed.drug_interactions !== null && Array.isArray(parsed.warnings);
+      if (!complete) {
+        console.error('[PROACTIVE] AI reply incomplete — returning a partial result');
+        return res.json(Object.assign(buildProactiveFallback(), {
+          drug_interactions: withKnownInteractions(parsed.drug_interactions),
+          warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+        }));
+      }
+      parsed.drug_interactions = withKnownInteractions(parsed.drug_interactions);
+      // The score may not sit below what the saved drug-drug data alone supports.
+      const floor = calcPcprsFromDD(cachedDDInteractions);
+      if (floor.pcprs > parsed.pcprs) {
+        parsed.pcprs = floor.pcprs;
+        parsed.risk_tier = floor.risk_tier;
       }
       res.json(parsed);
     } catch (parseErr) {
