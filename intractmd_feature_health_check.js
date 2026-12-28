@@ -87,8 +87,33 @@ function request(method, url, body, headers, timeoutMs) {
   });
 }
 
+// ── PILOT LOGIN FOR THE GATED ANALYSIS ENDPOINTS ─────────────────────────────
+// /api/proactive-analyze and /api/deprescribing-analyze sit behind the pilot
+// gate. This script runs on the server, so it reads the same environment
+// variables the gate does and sends them as a Basic header — on those two
+// paths only, so every other check still exercises the endpoint as the public
+// does. With no credentials configured, the calls get a 401 and fail visibly.
+const PILOT_GATED_API = ['/api/proactive-analyze', '/api/deprescribing-analyze'];
+function pilotAuthHeader(path) {
+  if (!PILOT_GATED_API.includes(String(path).split('?')[0].toLowerCase())) return {};
+  let user = process.env.PILOT_USER, pass = process.env.PILOT_PASSWORD;
+  if (!(user && pass)) {
+    const first = (process.env.PILOT_USERS || '').split(',')[0] || '';
+    const i = first.indexOf(':');
+    if (i > 0) { user = first.slice(0, i).trim(); pass = first.slice(i + 1).trim(); }
+  }
+  if (!(user && pass)) {
+    if (!pilotAuthHeader.warned) {
+      console.warn('[pilot login] No PILOT_USER/PILOT_PASSWORD or PILOT_USERS set — gated endpoints will answer 401.');
+      pilotAuthHeader.warned = true;
+    }
+    return {};
+  }
+  return { Authorization: 'Basic ' + Buffer.from(user + ':' + pass).toString('base64') };
+}
+
 async function get(path, timeout)  { return request('GET',  TARGET+path, null, {}, timeout); }
-async function post(path, body, timeout) { return request('POST', TARGET+path, body, {'Content-Type':'application/json'}, timeout); }
+async function post(path, body, timeout) { return request('POST', TARGET+path, body, Object.assign({'Content-Type':'application/json'}, pilotAuthHeader(path)), timeout); }
 
 // ════════════════════════════════════════════════════════════════════════════
 // TEST SUITES

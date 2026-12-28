@@ -472,6 +472,31 @@ async function runAnalysis(){
       headers:{'Content-Type':'application/json'},
       body:payload
     });
+    // The analysis endpoint is behind the pilot login. An ended session answers
+    // 401; it must not fall through to getFallback(), whose canned warnings would
+    // be shown as if they were this regimen's analysis.
+    if(resp.status===401){
+      fill.style.width='100%';
+      load.className='loading';
+      // Shown beside #results, not inside it: #results holds the template that
+      // renderResults() fills, and a later run must still find it.
+      const resultsDiv=document.getElementById('results');
+      if(resultsDiv)resultsDiv.style.display='none';
+      let note=document.getElementById('sessionEnded');
+      if(!note&&resultsDiv){
+        note=document.createElement('div');
+        note.id='sessionEnded';
+        note.setAttribute('role','alert');
+        note.style.cssText='padding:14px 16px;margin:12px 0;border-radius:10px;background:#fdf3e3;border:2px solid #D4860A;color:#5a3a00;font-size:14px;';
+        note.innerHTML='<strong>Your session has ended.</strong> No analysis was run. '
+          +'<a href="/login?next=%2Fproactive">Sign in again</a> to continue.';
+        resultsDiv.parentNode.insertBefore(note,resultsDiv);
+      }
+      btn.disabled=false;
+      return;
+    }
+    const ended=document.getElementById('sessionEnded');
+    if(ended)ended.remove();
     result=await resp.json();
     if(!result||result.error)throw new Error(result&&result.error?result.error:'No result');
   }catch(e){
