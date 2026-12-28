@@ -605,14 +605,15 @@ app.use(session({
 app.post('/api/pilot-login', express.json(), (req, res) => {
   const { username, password } = req.body || {};
   const users = loadPilotUsers();
-  console.log('[PILOT LOGIN] attempt:', username, '| body:', JSON.stringify(req.body), '| users loaded:', Object.keys(users));
+  // Never log the request body: it holds the password. A name that is not a real
+  // account is not logged either, because people type passwords in the wrong box.
   if (username && users[username] && users[username] === password) {
     req.session.pilotAuthenticated = true;
     req.session.pilotUser = username;
     console.log('[PILOT LOGIN] success:', username);
     return res.json({ ok: true });
   }
-  console.log('[PILOT LOGIN] failed for:', username);
+  console.log('[PILOT LOGIN] failed for:', Object.hasOwn(users, String(username)) ? username : '(unknown account)');
   return res.status(401).json({ ok: false });
 });
 
