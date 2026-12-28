@@ -510,16 +510,17 @@ function writeFileCache(dir, slug, data) {
 //
 // WHAT IS AND IS NOT PROTECTED
 // ----------------------------
-// This gates the three PAGES and the two analysis endpoints that only they call:
-// /api/proactive-analyze and /api/deprescribing-analyze. Those return
-// clinician-worded analysis, which must stay behind the clinical surface
-// boundary (reviewer ruling, 18 December 2026).
+// This gates the three PAGES and the three endpoints that only they call.
+// /api/proactive-analyze and /api/deprescribing-analyze return clinician-worded
+// analysis, which must stay behind the clinical surface boundary (reviewer
+// ruling, 18 December 2026). /api/generate-outreach takes a patient's name and
+// writes a letter from whatever text the caller sends, so it is never public.
 //
 // Every other endpoint is left open deliberately: /api/analyze,
 // /api/analyze-stream and several others serve the public patient app, and
 // locking a shared endpoint would break it.
 //
-// The nightly suites call /api/proactive-analyze on this server. They send the
+// The nightly suites call two of these endpoints on this server. They send the
 // pilot login as a Basic header, read from the same environment variables.
 //
 // CREDENTIALS
@@ -543,7 +544,7 @@ function writeFileCache(dir, slug, data) {
 // The gate is session-based, so a logged-in pilot user's cookie authenticates
 // this subresource the same way it authenticates the page.
 const PILOT_PATHS = ['/proactive', '/clinical', '/deprescribing', '/i18n.js',
-  '/api/proactive-analyze', '/api/deprescribing-analyze'];
+  '/api/proactive-analyze', '/api/deprescribing-analyze', '/api/generate-outreach'];
 
 function loadPilotUsers() {
   const users = {};
