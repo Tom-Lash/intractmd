@@ -428,6 +428,8 @@ function clearSelections(){
   // Step 6: Hide results div (don't wipe innerHTML — named elements must persist)
   const results=document.getElementById('results');
   if(results)results.style.display='none';
+  removeIncompleteNotice();
+  window._proactiveIncomplete=null;
   // Step 7: Hide loading bar
   const loading=document.getElementById('loading');
   if(loading)loading.className='loading';
@@ -464,6 +466,7 @@ async function runAnalysis(){
   const prompt=buildPrompt(Array.from(drugs));
 
   let result;
+  let failed=false;
   try{
     const payload=JSON.stringify({drugs:Array.from(drugs),prompt,lang:IntractMD.i18n.getLang()});
     // Use simple fetch — cache returns in <200ms so streaming adds no value
@@ -473,8 +476,7 @@ async function runAnalysis(){
       body:payload
     });
     // The analysis endpoint is behind the pilot login. An ended session answers
-    // 401; it must not fall through to getFallback(), whose canned warnings would
-    // be shown as if they were this regimen's analysis.
+    // 401; it must say so, not show the "could not check" notice below.
     if(resp.status===401){
       fill.style.width='100%';
       load.className='loading';
@@ -492,6 +494,7 @@ async function runAnalysis(){
           +'<a href="/login?next=%2Fproactive">Sign in again</a> to continue.';
         resultsDiv.parentNode.insertBefore(note,resultsDiv);
       }
+      removeIncompleteNotice();
       btn.disabled=false;
       return;
     }
@@ -500,13 +503,34 @@ async function runAnalysis(){
     result=await resp.json();
     if(!result||result.error)throw new Error(result&&result.error?result.error:'No result');
   }catch(e){
+    // The request failed outright. Nothing was analysed, so nothing is shown
+    // as a result: no score, no findings. (This used to call getFallback(),
+    // which invented a score and findings from four drug-name checks.)
     console.error(e);
-    result=getFallback(Array.from(drugs));
+    failed=true;
   }
 
   fill.style.width='100%';
   await new Promise(r=>setTimeout(r,300));
   load.className='loading';
+
+  // A failed request, or a partial result (the server's AI step timed out and
+  // only saved drug-drug data came back), is never rendered as a complete
+  // analysis. Show what is known, say what was not checked, and stop.
+  if(failed||!result||result.partial){
+    window._proactiveResult=null;
+    window._proactiveIncomplete={r:failed?null:result};
+    window._proactiveDrugs=Array.from(drugs);
+    showIncompleteNotice(window._proactiveIncomplete.r);
+    const rb=document.getElementById('proactiveReportBtns');
+    if(rb)rb.style.display='none';
+    btn.disabled=false;
+    const cb=document.getElementById('clearBtn');
+    if(cb)cb.style.display='block';
+    return;
+  }
+  removeIncompleteNotice();
+  window._proactiveIncomplete=null;
   // Show results div before rendering
   const resultsDiv=document.getElementById('results');
   if(resultsDiv)resultsDiv.style.display='block';
@@ -562,34 +586,11 @@ Return ONLY valid JSON (no other text):
 Be specific, evidence-based, and focus on real clinically significant interactions. Include only Critical and High severity items plus a few important Moderate ones. Prioritize interactions the patient is unlikely to know about.`;
 }
 
-function getFallback(drugs){
-  const lc=drugs.map(d=>d.toLowerCase());
-  const hasWarf=lc.some(d=>d.includes('warfar'));
-  const hasSSRI=lc.some(d=>['sertraline','fluoxetine','escitalopram','paroxetine','citalopram','duloxetine','venlafaxine'].some(s=>d.includes(s)));
-  const hasStat=lc.some(d=>['atorvastatin','simvastatin','rosuvastatin','lovastatin'].some(s=>d.includes(s)));
-  const hasMetf=lc.some(d=>d.includes('metfor'));
-  const warnings=[];
-  if(hasSSRI)warnings.push({drug:'Sertraline',interacts_with:"St. John's Wort",category:'supplement',severity:'Critical',mechanism:"St. John's Wort is a serotonin reuptake inhibitor and CYP3A4 inducer — combined with SSRIs it can trigger life-threatening serotonin syndrome",action:"Never take St. John's Wort with any antidepressant. If currently taking both, contact your doctor immediately."});
-  if(hasWarf)warnings.push({drug:'Warfarin',interacts_with:'Fish Oil (high dose)',category:'supplement',severity:'High',mechanism:'Fish oil has antiplatelet activity that additively amplifies warfarin anticoagulation, significantly increasing hemorrhagic risk',action:'Limit fish oil to less than 1g per day while on warfarin, or avoid entirely. Monitor INR more frequently.'});
-  if(hasWarf)warnings.push({drug:'Warfarin',interacts_with:'Grapefruit Juice',category:'food',severity:'High',mechanism:'Grapefruit inhibits CYP2C9, the primary enzyme that metabolizes warfarin, unpredictably elevating warfarin levels and INR',action:'Avoid grapefruit and grapefruit juice entirely while taking warfarin.'});
-  if(hasStat)warnings.push({drug:'Atorvastatin',interacts_with:'Grapefruit Juice',category:'food',severity:'High',mechanism:'Grapefruit inhibits CYP3A4 which metabolizes statins, dramatically increasing statin plasma levels and myopathy/rhabdomyolysis risk',action:'Avoid grapefruit and grapefruit juice entirely while on atorvastatin or simvastatin.'});
-  if(hasStat)warnings.push({drug:'Atorvastatin',interacts_with:'Red Yeast Rice',category:'supplement',severity:'High',mechanism:'Red yeast rice contains monacolin K (identical to lovastatin) — combined with prescription statins this creates double-dosing with elevated myopathy risk',action:'Never take red yeast rice supplements while on any prescription statin medication.'});
-  if(hasSSRI)warnings.push({drug:'Sertraline',interacts_with:'5-HTP',category:'supplement',severity:'High',mechanism:'5-HTP is a serotonin precursor that directly increases serotonin synthesis, additively amplifying SSRI serotonergic burden',action:'Avoid 5-HTP supplements while on any SSRI or SNRI antidepressant.'});
-  if(hasWarf)warnings.push({drug:'Warfarin',interacts_with:'Vitamin E (>400 IU)',category:'supplement',severity:'Moderate',mechanism:'High-dose vitamin E has antiplatelet properties that additively increase bleeding risk when combined with warfarin',action:'Avoid vitamin E supplements above 400 IU per day while on warfarin.'});
-  if(hasMetf)warnings.push({drug:'Metformin',interacts_with:'Alcohol',category:'food',severity:'Moderate',mechanism:'Alcohol increases lactic acidosis risk with metformin, particularly with heavy or binge drinking',action:'Limit alcohol to no more than 1-2 standard drinks per day while on metformin. Avoid alcohol entirely if kidney function is impaired.'});
-  if(!warnings.length)warnings.push({drug:drugs[0],interacts_with:"St. John's Wort",category:'supplement',severity:'Moderate',mechanism:"St. John's Wort is a potent CYP3A4 inducer that can reduce effectiveness of many medications",action:"Avoid St. John's Wort unless cleared by your physician."});
-  return{
-    from_fallback:true,
-    pcprs:hasWarf&&hasSSRI?74:hasWarf?62:hasSSRI?55:38,
-    risk_tier:hasWarf&&hasSSRI?'High':hasWarf?'High':hasSSRI?'Moderate':'Low',
-    risk_title:'Supplement and food warnings identified for your medication regimen',
-    warnings,
-    dimensions:{'Bleeding Risk':hasWarf?80:12,'Cardiac Risk':20,'Serotonin Risk':hasSSRI?65:8,'NTI Conflict':hasWarf?58:12,'CNS Risk':15,'CYP450 Risk':hasStat||hasWarf?60:18,'Renal/Hepatic':hasMetf?28:12,'Pharmacodynamic':25},
-    ai_summary:`Based on your current medication regimen, ${warnings.length} important supplement and food interactions have been identified that you should be aware of before taking any new vitamins, herbal products, or dietary supplements. ${hasWarf?'Warfarin is particularly sensitive — both supplements and common foods like grapefruit can dangerously affect its blood-thinning action. ':''}${hasSSRI?"St. John's Wort must be completely avoided with your antidepressant due to the risk of a serious condition called serotonin syndrome. ":''}Share this report with your doctor or pharmacist before starting any new supplement.`,
-    avoid_supplements:warnings.filter(w=>w.category==='supplement').map(w=>w.interacts_with),
-    caution_foods:warnings.filter(w=>w.category==='food').map(w=>w.interacts_with)
-  };
-}
+// getFallback() was removed on 28 December 2026. On a failed request it
+// invented a score (38-74), risk dimensions and findings from four drug-name
+// checks: any SSRI was reported as "Sertraline", and with no match it attached
+// St. John's Wort to the first drug listed. A failed request now shows
+// showIncompleteNotice() instead.
 
 // Hard rule 6: every piece of patient-facing advice must end with a prompt to
 // consult the prescriber. The offline fallback copy predates that rule and seven
@@ -605,6 +606,61 @@ function withPrescriberPrompt(action, isFallback){
 function tierClass(tier){
   const t=(tier||'').toLowerCase();
   return t==='critical'?'critical':t==='high'?'high':t==='moderate'?'moderate':'low';
+}
+
+function escP(v){
+  return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function removeIncompleteNotice(){
+  const n=document.getElementById('analysisIncomplete');
+  if(n)n.remove();
+}
+
+// Shown in place of the results when the analysis failed (r is null) or came
+// back partial. No score, tier, dimensions or avoid list: each of those would
+// read as a finding. Known drug-drug rows from the database are listed, and so
+// is everything that was not checked.
+function showIncompleteNotice(r){
+  const resultsDiv=document.getElementById('results');
+  if(resultsDiv){resultsDiv.style.display='none';resultsDiv.className='results';}
+  removeIncompleteNotice();
+  const sevOrder={Critical:0,High:1,Moderate:2,Low:3,Minimal:4};
+  const sevColor={Critical:'#8B0000',High:'#C05020',Moderate:'#D4860A',Low:'#2E7D4F',Minimal:'#2E7D4F'};
+  const known=((r&&r.drug_interactions)||[]).slice()
+    .sort((a,b)=>(sevOrder[a.severity]??4)-(sevOrder[b.severity]??4));
+  const notChecked=(r&&r.pairs_not_checked)||[];
+  let h='<div style="padding:14px 16px;border-radius:10px;background:#fdf3e3;border:2px solid #D4860A;color:#5a3a00;font-size:14px;line-height:1.5">'
+    +'<div style="font-weight:700;font-size:15px;color:#7a4a00;margin-bottom:4px">'
+    +escP(r?t('proactive.incomplete.partialTitle'):t('proactive.incomplete.failedTitle'))+'</div>'
+    +'<div>'+escP(r?t('proactive.incomplete.partialBody'):t('proactive.incomplete.failedBody'))+'</div></div>';
+  if(r){
+    h+='<div class="sec-hdr"><i class="ti ti-pills"></i> <span>'+escP(t('proactive.incomplete.knownHdr'))+'</span></div>';
+    if(known.length){
+      h+='<div class="warn-list">'+known.map(w=>
+        '<div style="padding:10px 12px;margin-bottom:8px;border:1px solid #e5e5e5;border-radius:8px;background:#fff">'
+        +'<div style="font-weight:600">'+escP(w.drug_a)+' + '+escP(w.drug_b)
+        +' <span style="margin-left:6px;font-size:12px;font-weight:700;color:'+(sevColor[w.severity]||'#555')+'">'+escP(w.severity||'')+'</span></div>'
+        +(w.mechanism?'<div style="font-size:13px;color:#444;margin-top:4px">'+escP(w.mechanism)+'</div>':'')
+        +(w.action?'<div style="font-size:13px;color:#444;margin-top:2px">'+escP(w.action)+'</div>':'')
+        +'</div>').join('')+'</div>';
+    } else {
+      h+='<div style="font-size:13px;color:#555;margin-bottom:8px">'+escP(t('proactive.incomplete.knownNone'))+'</div>';
+    }
+    h+='<div class="sec-hdr"><i class="ti ti-help-circle"></i> <span>'+escP(t('proactive.incomplete.notCheckedHdr'))+'</span></div>'
+      +'<ul style="font-size:13px;color:#444;margin:0 0 8px 20px">'
+      +'<li><strong>'+escP(t('proactive.incomplete.suppFoodNotChecked'))+'</strong></li>'
+      +notChecked.map(p=>'<li>'+escP(p)+'</li>').join('')+'</ul>';
+  }
+  const note=document.createElement('div');
+  note.id='analysisIncomplete';
+  note.setAttribute('role','alert');
+  note.style.cssText='margin:12px 0';
+  note.innerHTML=h;
+  if(resultsDiv&&resultsDiv.parentNode){
+    resultsDiv.parentNode.insertBefore(note,resultsDiv);
+    note.scrollIntoView({behavior:'smooth',block:'start'});
+  }
 }
 
 function renderResults(r){
@@ -790,6 +846,10 @@ buildChips();renderTray();
 
 <script>
 function buildProactiveReport(r, drugList){
+  if(!r||r.partial||r.from_fallback){
+    return '<div style="padding:16px;border:2px solid #D4860A;border-radius:10px;background:#fdf3e3;color:#5a3a00">'
+      +'<strong>'+escP(t('proactive.incomplete.failedTitle'))+'</strong><br>'+escP(t('proactive.incomplete.failedBody'))+'</div>';
+  }
   var L = {
     report_title:   t('proactive.report.title'),
     generated:      t('common.report.generated') + ' ',
@@ -1065,6 +1125,7 @@ function setLangP(l){
   // was standing in for, and it covers the offline fallback too, since that
   // result object goes through the same renderResults() path.
   if(window._proactiveResult)renderResults(window._proactiveResult);
+  else if(window._proactiveIncomplete)showIncompleteNotice(window._proactiveIncomplete.r);
 }
 
 document.addEventListener('DOMContentLoaded',function(){
