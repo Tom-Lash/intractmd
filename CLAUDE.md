@@ -58,6 +58,42 @@ thresholds, or the drug-pair database into client-side code.
    consult their prescriber before altering their regimen. This is a floor, not
    a substitute for non-directive wording.
 
+7. **Never start a local server against `.env`.**
+   `.env` holds production credentials, including the production database
+   with write access. `server.js` loads it automatically (`require('dotenv')`),
+   so a plain `node server.js` connects to production by default. On
+   27 December 2026 a local test run did exactly that, and was harmless only
+   because no scheduled job fired while it ran. The reanalysis job, the nightly
+   test suites and the analytics report all touch real records.
+   Local runs use a separate `.env.local` with non-production values, or have
+   every secret blanked on the command line. Blanking works because dotenv
+   never overwrites a variable that is already set, even to an empty value:
+   `DATABASE_URL= CLERK_SECRET_KEY= CLERK_PUBLISHABLE_KEY= RESEND_API_KEY=
+   ADMIN_API_KEY= GA_SERVICE_ACCOUNT_JSON= FEED_MEMBER_ID_SECRET=
+   ANALYTICS_REPORT_TO= SCHEDULED_FEATURE_CHECK=false SCHEDULED_TEST_SUITE=false
+   node server.js`. Before sending any request, confirm that the startup log
+   says `[DB] Disabled` and `[CLERK] Disabled`.
+   If a test needs real credentials to mean anything, stop and say so instead
+   of using them.
+
+## Running analyses against the live site
+
+A live analysis run is not read-only. When `/api/proactive-analyze` falls back
+to the AI, it saves per-drug profiles from the reply into
+`cache/proactive-profiles/` on the production server (`writeProactiveProfile`).
+Later requests for the same drugs are served from those files and skip the AI.
+A test run can therefore change what every later user sees for that regimen.
+On 27 December 2026 it made two reviewer test cases permanently worse until the
+next deploy.
+
+- Treat each live run as a write to production. Say before running it that it
+  may save profiles, and afterwards report which drugs had none beforehand.
+- Render's disk is ephemeral: a deploy or restart removes files written since
+  the last deploy. That is currently the only way to clear them, and the next
+  run for those drugs writes them again.
+- Where a result only needs the drug-pair data, prefer reading `cache/` in the
+  repository over calling the live site.
+
 ## Why the HTML files are fragile
 
 `index.src.html` and `index.prod.html` use a multi-block obfuscation
