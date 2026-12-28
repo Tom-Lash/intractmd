@@ -3670,6 +3670,21 @@ Return ONLY valid JSON:
     const prompt = (req.body.prompt || defaultPrompt) + langInstr;
     if (!drugs || drugs.length < 1) return res.status(400).json({ error: 'Need at least 1 drug' });
 
+    // /proactive is written for patients, so rule 6 covers it, login or not.
+    // Clinician advice goes only to a caller that asks for it, as /clinical
+    // does; anything else gets the patient version. Wrapping the reply covers
+    // every way this route can answer, AI-written advice included.
+    if (req.body.surface !== 'clinical') {
+      const send = res.json.bind(res);
+      res.json = body => {
+        const safe = Object.assign({}, body);
+        for (const field of ['drug_interactions', 'warnings']) {
+          if (Array.isArray(safe[field])) safe[field] = forPatient(safe[field]);
+        }
+        return send(safe);
+      };
+    }
+
     // ── FAST PATH: Check proactive profile cache first ──────────────────────
     let profileLookup;
     try { profileLookup = mergeProactiveProfiles(drugs); }
