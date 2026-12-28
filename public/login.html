@@ -82,9 +82,15 @@ form.addEventListener('submit', async function(e) {
     });
     const data = await resp.json();
     if (data.ok) {
-      // Redirect to intended destination or proactive
-      const dest = new URLSearchParams(window.location.search).get('next') || '/proactive';
-      window.location.href = dest;
+      // Redirect to the intended destination, but only if it is one of the
+      // pilot pages. Anything else, including a full URL such as
+      // ?next=https://another-site.com or a protocol-relative //host, falls
+      // back to /proactive, so a genuine login on this domain can never send
+      // the user off-site.
+      const ALLOWED_NEXT = ['/proactive', '/clinical', '/deprescribing', '/app'];
+      const requested = new URLSearchParams(window.location.search).get('next') || '';
+      const match = ALLOWED_NEXT.find(p => p === requested.toLowerCase());
+      window.location.href = match || '/proactive';
     } else {
       errorMsg.classList.add('show');
       loginBtn.textContent = 'Sign In →';
