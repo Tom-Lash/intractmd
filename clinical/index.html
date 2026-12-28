@@ -1035,7 +1035,7 @@ async function runDDI() {
     const resp = await fetch('/api/proactive-analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ drugs: [...drugs] })
+      body: JSON.stringify({ drugs: [...drugs], surface: 'clinical' })
     });
     const body = await resp.json();
     if(!resp.ok || !body || body.error) throw new Error((body && body.error) || 'HTTP ' + resp.status);

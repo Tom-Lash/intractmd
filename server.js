@@ -1553,7 +1553,11 @@ app.delete('/api/member/profile', resolveMember, async (req, res) => {
 app.post('/api/member/analyze', resolveMember, requireTier1, async (req, res) => {
   try {
     const { risk, continuity } = await analyzeAndRecord(req.member, 'session');
-    res.json({ ok: true, risk, continuity });
+    // The partner feed uses the same findings with the clinical advice intact.
+    res.json({ ok: true, continuity, risk: Object.assign({}, risk, {
+      drug_interactions: forPatient(risk.drug_interactions),
+      supplement_food_findings: forPatient(risk.supplement_food_findings),
+    }) });
   } catch (e) {
     console.error('[MEMBER] analyze failed:', e.message);
     res.status(500).json({ error: 'Analysis failed' });
@@ -2926,6 +2930,17 @@ const PATIENT_PATH_WORDING_RULES =
 +   "   instruction becomes acceptable, and none above which it becomes necessary.\n"
 + '\n';
 
+// Saved advice (the `action` field in cache/) is written for a clinician and
+// often directs a dose change: "increase warfarin dose by 50-100%". That is
+// right on /clinical and forbidden to a patient (CLAUDE.md, rule 6).
+//
+// Every patient-facing route must pass saved rows through this. It replaces the
+// advice on all of them rather than searching for forbidden wording, because no
+// search catches every phrasing. The stored records are not changed.
+function forPatient(rows) {
+  return (rows || []).map(row => Object.assign({}, row, { action: PRESCRIBER_DIRECTION }));
+}
+
 app.post('/api/analyze', async (req, res) => {
   const k = process.env.ANTHROPIC_API_KEY || req.headers['x-api-key'];
   if (!k) return res.status(401).json({ error: 'No API key' });
@@ -2968,12 +2983,11 @@ app.post('/api/analyze', async (req, res) => {
 
   // ── ULTRA FAST PATH: Build response entirely from cache (no Claude call) ──
   if (allDDCached && !supplements.length && !foods.length) {
-    const interactions = cachedDDInteractions.map(p => ({
+    const interactions = forPatient(cachedDDInteractions.map(p => ({
       drugs: p.drugA + ' + ' + p.drugB,
       severity: p.severity,
-      mechanism: p.mechanism || '',
-      action: p.action || 'Consult your pharmacist or physician.'
-    }));
+      mechanism: p.mechanism || ''
+    })));
 
     // Compute overall risk from dimensions
     const maxBleeding = Math.max(0, ...cachedDDInteractions.map(p => p.dimensions?.['Bleeding Risk'] || 0));
@@ -3655,6 +3669,21 @@ Return ONLY valid JSON:
 {"pcprs":<0-100>,"risk_tier":"<Minimal|Low|Moderate|High|Critical>","risk_title":"<1 sentence>","drug_interactions":[{"drug_a":"<drug>","drug_b":"<drug>","severity":"<Critical|High|Moderate>","mechanism":"<1 sentence>","action":"<1 sentence>"}],"warnings":[{"drug":"<drug>","interacts_with":"<supplement or food>","category":"<supplement|food>","severity":"<Critical|High|Moderate>","mechanism":"<1 sentence>","action":"<1 sentence>"}],"avoid_supplements":["<name>"],"caution_supplements":["<name>"],"avoid_foods":["<name>"],"monitoring_notes":"<1 sentence>"}`;
     const prompt = (req.body.prompt || defaultPrompt) + langInstr;
     if (!drugs || drugs.length < 1) return res.status(400).json({ error: 'Need at least 1 drug' });
+
+    // /proactive is written for patients, so rule 6 covers it, login or not.
+    // Clinician advice goes only to a caller that asks for it, as /clinical
+    // does; anything else gets the patient version. Wrapping the reply covers
+    // every way this route can answer, AI-written advice included.
+    if (req.body.surface !== 'clinical') {
+      const send = res.json.bind(res);
+      res.json = body => {
+        const safe = Object.assign({}, body);
+        for (const field of ['drug_interactions', 'warnings']) {
+          if (Array.isArray(safe[field])) safe[field] = forPatient(safe[field]);
+        }
+        return send(safe);
+      };
+    }
 
     // ── FAST PATH: Check proactive profile cache first ──────────────────────
     let profileLookup;
@@ -4871,12 +4900,14 @@ function severityCountLine(counts) {
 // Mirrors buildProactiveFallback's role for /api/proactive-analyze.
 function buildOutreachFallback(drugs, confirmedFindings, computedFindings, predictiveFindings, patientName, caseManagerName, planName, language, severityCounts, noUrgentFindings) {
   const isEs = language === 'es';
+  // The advice attached to a finding is written for a clinician, so it is never
+  // copied into this letter. The closing sends every question to the prescriber.
   const bullets = [];
 
   confirmedFindings.forEach(f => {
     bullets.push(isEs
-      ? `Vemos que usted está tomando esta combinación de medicamentos: ${f.finding}. Esto requiere supervisión cuidadosa. ${f.action}`
-      : `We see that you are taking this combination: ${f.finding} — this requires careful monitoring. ${f.action}`);
+      ? `Vemos que usted está tomando esta combinación de medicamentos: ${f.finding}. Esto requiere supervisión cuidadosa.`
+      : `We see that you are taking this combination: ${f.finding} — this requires careful monitoring.`);
   });
 
   computedFindings.forEach(f => {
@@ -4884,20 +4915,20 @@ function buildOutreachFallback(drugs, confirmedFindings, computedFindings, predi
     if (patientReported) {
       const item = f.finding.replace(/^Patient confirms regular consumption of /i, '');
       bullets.push(isEs
-        ? `Debido a que usted consume regularmente ${item}, esto es importante: hable con su médico o farmacéutico. ${f.action}`
-        : `Because you regularly consume ${item}, this is important: please discuss it with your doctor or pharmacist. ${f.action}`);
+        ? `Debido a que usted consume regularmente ${item}, esto es importante: hable con su médico o farmacéutico.`
+        : `Because you regularly consume ${item}, this is important: please discuss it with your doctor or pharmacist.`);
     } else {
       bullets.push(isEs
-        ? `Nuestra revisión de medicamentos identificó lo siguiente: ${f.finding}. ${f.action}`
-        : `Our medication review identified the following: ${f.finding}. ${f.action}`);
+        ? `Nuestra revisión de medicamentos identificó lo siguiente: ${f.finding}.`
+        : `Our medication review identified the following: ${f.finding}.`);
     }
   });
 
   predictiveFindings.slice(0, 5).forEach(f => {
     const name = f.finding.split(' (')[0];
     bullets.push(isEs
-      ? `Según sus medicamentos, es posible que deba evitar ${name}. ${f.action}`
-      : `Based on your medications, you may want to avoid ${name}. ${f.action}`);
+      ? `Según sus medicamentos, es posible que deba evitar ${name}.`
+      : `Based on your medications, you may want to avoid ${name}.`);
   });
 
   // No Critical or High finding — which is the case the old copy got wrong.
@@ -5013,7 +5044,7 @@ app.post('/api/generate-outreach', async (req, res) => {
             type: 'drug_drug',
             severity: i.severity,
             finding: i.drug_a + ' and ' + i.drug_b + ' have a ' + (i.severity||'').toLowerCase() + ' drug interaction',
-            action: i.action || 'Discuss with your pharmacist or physician.'
+            mechanism: i.mechanism || ''
           });
         }
       });
@@ -5063,8 +5094,7 @@ app.post('/api/generate-outreach', async (req, res) => {
             type: 'supplement_food',
             severity: w.severity,
             finding: w.interacts_with + ' (' + w.category + ') interacts with ' + w.drug,
-            mechanism: w.mechanism || '',
-            action: w.action || ''
+            mechanism: w.mechanism || ''
           });
         });
     }
@@ -5084,7 +5114,7 @@ MEDICATIONS: ${drugs.join(', ')}
 OVERALL RISK: ${ddiResults.risk_tier || 'Unknown'}
 
 CONFIRMED FINDINGS (declarative language — reference the record):
-${confirmedFindings.length ? confirmedFindings.map(f => '- ' + f.finding + ': ' + f.action).join('\n') : 'None identified.'}
+${confirmedFindings.length ? confirmedFindings.map(f => '- ' + f.finding + ': ' + f.mechanism).join('\n') : 'None identified.'}
 
 COMPUTED FINDINGS (system-identified patterns):
 ${computedFindings.length ? computedFindings.map(f => '- ' + f.finding + ': ' + f.action).join('\n') : 'None selected.'}
@@ -5093,7 +5123,7 @@ SPECIFIC SUPPLEMENTS/FOODS TO NAME (list each by name in the message):
 ${predictiveFindings.map(f => "- " + f.finding.split(" (")[0]).join("\n") || "None"}
 
 PREDICTIVE FINDINGS (conditional language ONLY — inferred, not confirmed):
-${predictiveFindings.length ? predictiveFindings.map(f => '- ' + f.finding + ': ' + f.action).join('\n') : 'None identified.'}
+${predictiveFindings.length ? predictiveFindings.map(f => '- ' + f.finding + ': ' + f.mechanism).join('\n') : 'None identified.'}
 
 COPY RULES — follow exactly:
 - CONFIRMED (drug interactions): Strong declarative. "We see that you are taking [Drug A] and [Drug B] together — this combination requires careful monitoring because..."
