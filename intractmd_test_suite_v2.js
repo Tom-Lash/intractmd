@@ -189,13 +189,13 @@ const PLAN_NAMES = ['Blue Cross Blue Shield','UnitedHealthcare','Aetna','Cigna',
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-// ── PILOT LOGIN FOR THE GATED ANALYSIS ENDPOINTS ─────────────────────────────
-// /api/proactive-analyze and /api/deprescribing-analyze sit behind the pilot
+// ── PILOT LOGIN FOR THE GATED ENDPOINTS ──────────────────────────────────────
+// The endpoints in PILOT_GATED_API sit behind the pilot
 // gate. This script runs on the server, so it reads the same environment
-// variables the gate does and sends them as a Basic header — on those two
+// variables the gate does and sends them as a Basic header — on those
 // paths only, so every other check still exercises the endpoint as the public
 // does. With no credentials configured, the calls get a 401 and fail visibly.
-const PILOT_GATED_API = ['/api/proactive-analyze', '/api/deprescribing-analyze'];
+const PILOT_GATED_API = ['/api/proactive-analyze', '/api/deprescribing-analyze', '/api/generate-outreach'];
 function pilotAuthHeader(path) {
   if (!PILOT_GATED_API.includes(String(path).split('?')[0].toLowerCase())) return {};
   let user = process.env.PILOT_USER, pass = process.env.PILOT_PASSWORD;
