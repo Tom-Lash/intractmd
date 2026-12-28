@@ -685,7 +685,22 @@ if (CLERK_ENABLED) {
   // Attaches req.auth to every request. It does NOT block anything on its own —
   // unauthenticated visitors simply get a null userId, so the public drug
   // checker is unaffected.
-  app.use(clerkMiddleware());
+  //
+  // Except on the three pilot pages. They authenticate with the pilot session
+  // (PILOT_USERS), never call getAuth() and load no Clerk code, so running
+  // Clerk on them did nothing useful. It was harmful: on the development
+  // instance, a browser page load without Clerk's dev-browser cookie is sent
+  // through Clerk's handshake, and on /clinical that ended in a 502. Every new
+  // pilot user opening /clinical after login hit it (27 December 2026).
+  // The APIs those pages call are not skipped: they are fetch requests, which
+  // Clerk never sends through the handshake.
+  const CLERK_SKIP_PAGES = ['/proactive', '/clinical', '/deprescribing'];
+  const clerk = clerkMiddleware();
+  app.use((req, res, next) => {
+    const p = req.path.toLowerCase();
+    if (CLERK_SKIP_PAGES.some(s => p === s || p.startsWith(s + '/'))) return next();
+    return clerk(req, res, next);
+  });
   console.log('[CLERK] Middleware active (' +
     (process.env.CLERK_PUBLISHABLE_KEY.startsWith('pk_live_') ? 'live' : 'test') + ' instance)');
 } else {
