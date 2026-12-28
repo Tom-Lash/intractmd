@@ -341,7 +341,11 @@ async function runProactiveTest(test, idx) {
   };
   const validSev = ['Critical','High','Moderate','Low','Minimal'];
   if(d && d.warnings) checks.severity_valid = d.warnings.every(w => validSev.includes(w.severity));
-  const passed = checks.api_success && checks.has_pcprs && checks.score_in_range && checks.has_warnings_array;
+  // A partial result means the analysis did not finish (the AI step timed out
+  // and only saved drug-drug data came back). It has a score and a warnings
+  // array, so without this check it counted as a pass.
+  checks.complete = !(d && d.partial);
+  const passed = checks.api_success && checks.has_pcprs && checks.score_in_range && checks.has_warnings_array && checks.complete;
   return { idx, test, checks, passed, ms: result.ms, error: result.error };
 }
 
